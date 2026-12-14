@@ -1,6 +1,7 @@
 #include "pdfreport.h"
 #include "enclosurewidget.h"   // for BoxModel
 #include "driverdb.h"          // for DriverDatabase
+#include "linephysics.h"       // transmission-line geometry readouts
 #include <cmath>
 #include <functional>
 #include <QFileDialog>
@@ -36,6 +37,7 @@ QString encTypeLabel(BoxModel::EncType t) {
     case BoxModel::EncType::IB:        return "Infinite Baffle";
     case BoxModel::EncType::Bandpass4: return "Bandpass (4th order)";
     case BoxModel::EncType::Bandpass6: return "Bandpass (6th order)";
+    case BoxModel::EncType::TransmissionLine: return "Transmission Line";
     }
     return "Unknown";
 }
@@ -48,6 +50,9 @@ QString portShapeLabel(int s) { return s == 0 ? "Round" : "Rectangular"; }
 bool isBandpass(BoxModel::EncType t) {
     return t == BoxModel::EncType::Bandpass4
         || t == BoxModel::EncType::Bandpass6;
+}
+bool isLine(BoxModel::EncType t) {
+    return t == BoxModel::EncType::TransmissionLine;
 }
 QString naCell() { return QStringLiteral("&mdash;"); }
 QString modelLabel(int i) { return QStringLiteral("M%1").arg(i + 1); }
@@ -142,7 +147,8 @@ QString buildComparativeTables(const QList<BoxModel>& filtered,
 
     const QList<CmpRow> enclosure = {
         {"Type",            [](const BoxModel& m){ return encTypeLabel(m.encType).toHtmlEscaped(); }},
-        {"Volume (L)",      [](const BoxModel& m){ return fmt(m.volumeL, 2); }},
+        // A transmission line has no box volume — its geometry rows are below.
+        {"Volume (L)",      [](const BoxModel& m){ return isLine(m.encType) ? naCell() : fmt(m.volumeL, 2); }},
         {"fb (Hz)",         [](const BoxModel& m){ return hasPort(m.encType) ? fmt(m.fb, 1) : naCell(); }},
         {"QL",              [](const BoxModel& m){ return hasPort(m.encType) ? fmt(m.QL, 2) : naCell(); }},
         {"Front vol (L)",   [](const BoxModel& m){ return isBandpass(m.encType) ? fmt(m.volumeFront_L, 2) : naCell(); }},
@@ -160,6 +166,44 @@ QString buildComparativeTables(const QList<BoxModel>& filtered,
         {"Shared walls",    [](const BoxModel& m){ return (hasPort(m.encType) && m.portShape != 0) ? QString::number(m.portWalls) : naCell(); }},
         {"# ports",         [](const BoxModel& m){ return hasPort(m.encType) ? QString::number(m.numPorts) : naCell(); }},
         {"2nd harmonic (Hz)", [](const BoxModel& m){ return (hasPort(m.encType) && m.portF2H > 0) ? fmt(m.portF2H, 1) : naCell(); }},
+        // ── Transmission line (rows vanish unless a line model is included) ──
+        {"Line length (m)", [](const BoxModel& m){ return isLine(m.encType) ? fmt(m.lineLength_cm / 100.0, 2) : naCell(); }},
+        {"Line bore (mm)",  [](const BoxModel& m) -> QString {
+            if (!isLine(m.encType)) return naCell();
+            return m.lineShape == 0
+                ? QStringLiteral("D %1").arg(fmt(m.lineDiameter_mm, 1))
+                : QStringLiteral("%1 x %2").arg(fmt(m.lineWidth_mm, 0), fmt(m.lineHeight_mm, 0));
+        }},
+        {"Line mouth (mm)", [](const BoxModel& m) -> QString {
+            if (!isLine(m.encType)) return naCell();
+            // Same "unset = straight duct" rule the simulation uses.
+            if (m.lineShape == 0 && m.lineMouthDiameter_mm > 0)
+                return QStringLiteral("D %1").arg(fmt(m.lineMouthDiameter_mm, 0));
+            if (m.lineShape != 0 && m.lineMouthWidth_mm > 0 && m.lineMouthHeight_mm > 0)
+                return QStringLiteral("%1 x %2").arg(fmt(m.lineMouthWidth_mm, 0), fmt(m.lineMouthHeight_mm, 0));
+            return QStringLiteral("= bore");
+        }},
+        {"Bore area (cm2)", [](const BoxModel& m){ return isLine(m.encType) ? fmt(pp::lineArea_m2(m) * 1e4, 1) : naCell(); }},
+        {"Wall area (m2)",  [](const BoxModel& m){ return isLine(m.encType) ? fmt(pp::lineWallArea_m2(m), 2) : naCell(); }},
+        {"Stuffing (kg/m3)", [](const BoxModel& m) -> QString {
+            if (!isLine(m.encType)) return naCell();
+            return m.lineStuffing_kgm3 > 0 ? fmt(m.lineStuffing_kgm3, 1) : QStringLiteral("none");
+        }},
+        {"Far end",         [](const BoxModel& m) -> QString {
+            if (!isLine(m.encType)) return naCell();
+            if (m.lineDualDriver)
+                return m.lineDualFlip ? QStringLiteral("Driver 2 (reversed)") : QStringLiteral("Driver 2");
+            return m.lineClosedEnd ? QStringLiteral("Closed") : QStringLiteral("Open");
+        }},
+        {"Driver position (% of L)", [](const BoxModel& m) -> QString {
+            if (!isLine(m.encType)) return naCell();
+            return m.lineDriverOffset_pct > 0 ? fmt(m.lineDriverOffset_pct, 1) : QStringLiteral("at end");
+        }},
+        {"Driver 2 position (% of L)", [](const BoxModel& m) -> QString {
+            if (!isLine(m.encType) || !m.lineDualDriver) return naCell();
+            return m.lineDriver2Offset_pct > 0 ? fmt(m.lineDriver2Offset_pct, 1) : QStringLiteral("at end");
+        }},
+        {"Quarter-wave (Hz)", [](const BoxModel& m){ return (isLine(m.encType) && m.Fc > 0) ? fmt(m.Fc, 1) : naCell(); }},
     };
     h += buildCmpTable("Enclosure &amp; Port", enclosure, filtered);
 

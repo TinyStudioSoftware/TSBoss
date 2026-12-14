@@ -24,8 +24,29 @@ struct BoxModel
     double  Sd_cm2 = 0.0;
 
     // Enclosure type
-    enum class EncType { Sealed = 0, Vented = 1, IB = 2, Bandpass4 = 3, Bandpass6 = 4 };
+    enum class EncType { Sealed = 0, Vented = 1, IB = 2, Bandpass4 = 3, Bandpass6 = 4,
+                         TransmissionLine = 5 };
     EncType encType = EncType::Sealed;
+
+    // Transmission line (pipe): a duct driven by the driver's rear face —
+    // quarter-wave resonator, "extended baffle" at low f.
+    double  lineLength_cm        = 120.0; ///< Physical duct length [cm]
+    int     lineShape            = 0;     ///< 0 = round, 1 = rectangular (internal W×H)
+    double  lineDiameter_mm      = 100.0; ///< Round: internal diameter at the rear end [mm]
+    double  lineWidth_mm         = 200.0; ///< Rect: internal width [mm]
+    double  lineHeight_mm        = 100.0; ///< Rect: internal height [mm]
+    double  lineMouthDiameter_mm = 0.0;   ///< Round: exit diameter [mm]; 0 = same as line Ø (straight)
+    double  lineMouthWidth_mm    = 0.0;   ///< Rect: exit width [mm]; 0 (either dim) = same as line W×H
+    double  lineMouthHeight_mm   = 0.0;   ///< Rect: exit height [mm]
+    double  lineStuffing_kgm3    = 0.0;   ///< Stuffing density [kg/m³]; 0 = empty pipe
+    double  lineDriverOffset_pct = 0.0;   ///< Driver position from the closed end [% of L]; 0 = at the end
+    int     lineClosedEnd        = 0;     ///< 0 = open far end, 1 = rigid closed end
+    // Isobaric-TL experiment: one driver at EACH end of a closed duct, rears
+    // coupled through the line, both fronts radiating. Modelled explicitly
+    // (mounting::withMounting skips the composite transform for this mode).
+    int     lineDualDriver       = 0;     ///< 1 = drivers at each end (isobaric TL)
+    double  lineDriver2Offset_pct = 0.0;  ///< Driver 2 position, % from ITS end
+    int     lineDualFlip         = 0;     ///< 1 = reverse driver 2 polarity (push-pull)
 
     // For bandpass: existing volumeL/fb/QL/port* fields refer to the
     // REAR chamber (sealed for BP4, vented for BP6).  Front-chamber

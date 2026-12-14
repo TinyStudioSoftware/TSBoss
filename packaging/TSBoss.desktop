@@ -6,5 +6,5 @@ Comment=Measure, store and model Thiele/Small loudspeaker driver parameters
 Exec=TSBoss
 Icon=TSBoss
 Terminal=false
-Categories=Education;Science;Engineering;Audio;Qt;
+Categories=AudioVideo;Audio;Education;Science;Engineering;Qt;
 Keywords=loudspeaker;speaker;driver;ThieleSmall;enclosure;acoustics;

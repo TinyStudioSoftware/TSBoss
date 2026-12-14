@@ -285,5 +285,163 @@ int main() {
         check(!pp::bp6MaxFlat(hi).ok, "BP6 max-flat: rejects Qts >= 0.707");
     }
 
+    // ── Separate wiring: one amp channel per driver ───────────────────────
+    // Every driver sits across its own amp, so N of them in N× the enclosure
+    // are exactly N independent copies of the single-driver system: the same
+    // cone motion per volt, and each amp sees the single-driver impedance.
+    // Electrically that is the parallel case — only the impedance one amp
+    // sees differs (N× the parallel combination).
+    {
+        using WM = BoxModel::WiringMode;
+        auto doubled = [](BoxModel b, WM wm) {       // 2 drivers, 2x the enclosure
+            b.numDrivers = 2; b.wiringMode = wm;
+            b.volumeL *= 2;       b.numPorts *= 2;
+            b.volumeFront_L *= 2; b.numPortsFront *= 2;
+            return b;
+        };
+        struct Sol { double cone, Zin; };
+        auto solve = [](const BoxModel &b, double f) -> Sol {      // small signal, per volt
+            if (b.encType == BoxModel::EncType::Vented) {
+                const auto s = portedSolve(b, f, 0.0);
+                return { std::abs(s.cone), s.Zin };
+            }
+            const auto s = bandpassSolve(b, f, 0.0);
+            return { std::abs(s.cone), s.Zin };
+        };
+        struct Case { const char *name; BoxModel one; };
+        const Case cases[] = { {"vented", makeModel()}, {"BP4", makeBP4()}, {"BP6", makeBP6()} };
+        for (const Case &c : cases) {
+            bool coneOk = true, zOk = true, parConeOk = true, parZOk = true;
+            for (double f : {20.0, 25.0, 32.0, 40.0, 60.0, 100.0}) {
+                const Sol one = solve(c.one, f);
+                const Sol sep = solve(doubled(c.one, WM::Separate), f);
+                const Sol par = solve(doubled(c.one, WM::Parallel), f);
+                // cone = (N·Sd)·v, so half of it is ONE cone's volume velocity.
+                if (std::fabs(sep.cone / 2.0 - one.cone) > 1e-9 * one.cone) coneOk = false;
+                if (std::fabs(sep.Zin - one.Zin) > 1e-9 * one.Zin)         zOk = false;
+                if (std::fabs(sep.cone - par.cone) > 1e-9 * par.cone)      parConeOk = false;
+                if (std::fabs(sep.Zin - 2.0 * par.Zin) > 1e-9 * par.Zin)   parZOk = false;
+            }
+            char msg[112];
+            std::snprintf(msg, sizeof(msg), "separate %s: each cone moves like the lone driver per volt", c.name);
+            check(coneOk, msg);
+            std::snprintf(msg, sizeof(msg), "separate %s: each amp sees the single-driver impedance", c.name);
+            check(zOk, msg);
+            std::snprintf(msg, sizeof(msg), "separate %s: same motion per volt as parallel wiring", c.name);
+            check(parConeOk, msg);
+            std::snprintf(msg, sizeof(msg), "separate %s: impedance is N x the parallel combination", c.name);
+            check(parZOk, msg);
+        }
+
+        // `power` is the TOTAL into the system. Each driver takes P/N whatever
+        // the wiring, so the physical state — port velocity, and with it the
+        // port compression — must agree between series, parallel and separate.
+        bool ventOk = true, bpOk = true;
+        for (double P : {1.0, 100.0})
+            for (double f : {25.0, 32.0, 45.0}) {
+                const double uS = portAirVelocity(doubled(makeModel(), WM::Series),   f, P);
+                const double uP = portAirVelocity(doubled(makeModel(), WM::Parallel), f, P);
+                const double uX = portAirVelocity(doubled(makeModel(), WM::Separate), f, P);
+                if (!(uS > 0.0) || std::fabs(uP - uS) > 2e-3 * uS
+                                || std::fabs(uX - uS) > 2e-3 * uS) ventOk = false;
+                const double bS = bandpassPortVelocity(doubled(makeBP6(), WM::Series),   f, P, true);
+                const double bP = bandpassPortVelocity(doubled(makeBP6(), WM::Parallel), f, P, true);
+                const double bX = bandpassPortVelocity(doubled(makeBP6(), WM::Separate), f, P, true);
+                if (!(bS > 0.0) || std::fabs(bP - bS) > 2e-3 * bS
+                                || std::fabs(bX - bS) > 2e-3 * bS) bpOk = false;
+            }
+        check(ventOk, "vented: port velocity at equal total power is wiring-independent");
+        check(bpOk,   "BP6: port velocity at equal total power is wiring-independent");
+
+        // The response SHAPE does not depend on how the coils are wired.
+        bool shapeOk = true;
+        const BoxModel ser = doubled(makeModel(), WM::Series);
+        const BoxModel sep = doubled(makeModel(), WM::Separate);
+        const double rS = portedSplRaw(ser, 1000.0, 0.0), rX = portedSplRaw(sep, 1000.0, 0.0);
+        for (double f : {20.0, 25.0, 32.0, 40.0, 60.0, 100.0}) {
+            const double a = portedSplRaw(ser, f, 0.0) / rS;
+            const double b = portedSplRaw(sep, f, 0.0) / rX;
+            if (std::fabs(a - b) > 1e-9 * a) shapeOk = false;
+        }
+        check(shapeOk, "vented: separate wiring has the same response shape as series");
+    }
+
+    // ── Port compression with several ports ───────────────────────────────
+    // N identical ports in parallel share the pressure drop ½ρK·u² while the
+    // volume velocity is N·Ap·u, so their combined turbulent resistance is the
+    // single-port value / N. In this model (viscous loss comes from QL, there
+    // is no perimeter term) N ports are therefore EXACTLY one port of N× the
+    // area — at every drive level, not just small signal.
+    {
+        auto relDiff = [](double a, double b) { return std::fabs(a - b) / std::max(std::fabs(b), 1e-30); };
+
+        // The loss term itself: N ports = single port / N = one port of N x the area.
+        check(relDiff(portTurbR(12.0, 0.004, 0, 3), portTurbR(12.0, 0.004, 0) / 3.0) < 1e-12,
+              "portTurbR: N ports in parallel have 1/N the single-port resistance");
+        check(relDiff(portTurbR(12.0, 0.004, 1, 2), portTurbR(12.0, 0.008, 1)) < 1e-12,
+              "portTurbR: N ports equal one port of N times the area");
+        check(portTurbR(12.0, 0.004, 0, 0) == portTurbR(12.0, 0.004, 0, 1),
+              "portTurbR: a port count below 1 is treated as 1");
+
+        // Vented, round: 2 × Ø75 ≡ 1 × Ø(75·√2).  Rectangular: 3 × 60×40 ≡ 1 × 180×40.
+        BoxModel two = makeModel(); two.numPorts = 2;
+        BoxModel fat = makeModel(); fat.portWidth_mm = 75.0 * std::sqrt(2.0);
+        BoxModel three = makeModel(); three.portShape = 1;
+        three.portWidth_mm = 60.0; three.portHeight_mm = 40.0; three.numPorts = 3;
+        BoxModel slot = three; slot.portWidth_mm = 180.0; slot.numPorts = 1;
+        bool roundOk = true, rectOk = true;
+        double worst = 0.0;
+        for (double P : {1.0, 50.0, 200.0})
+            for (double f : {22.0, 32.0, 45.0}) {
+                const auto a = portedSolve(two, f, P),   b = portedSolve(fat, f, P);
+                const double d = std::max({ relDiff(a.u, b.u), relDiff(std::abs(a.cone), std::abs(b.cone)),
+                                            relDiff(std::abs(a.port), std::abs(b.port)), relDiff(a.Zin, b.Zin) });
+                worst = std::max(worst, d);
+                if (d > 1e-6) roundOk = false;
+                const auto c = portedSolve(three, f, P), e = portedSolve(slot, f, P);
+                if (std::max({ relDiff(c.u, e.u), relDiff(std::abs(c.cone), std::abs(e.cone)),
+                               relDiff(c.Zin, e.Zin) }) > 1e-6) rectOk = false;
+            }
+        std::printf("     2 ports vs 1 port of equal area: worst relative difference %.3g\n", worst);
+        check(roundOk, "vented: 2 round ports compress exactly like 1 port of twice the area");
+        check(rectOk,  "vented: 3 slot ports compress exactly like 1 slot of three times the area");
+
+        // A system doubled in every respect (2 drivers, 2x box, 2 ports) at the
+        // same power per driver is two copies of the single one.
+        BoxModel one = makeModel();
+        BoxModel dbl = makeModel(); dbl.numDrivers = 2; dbl.volumeL *= 2; dbl.numPorts = 2;
+        bool dblOk = true;
+        for (double P : {50.0, 200.0})
+            for (double f : {22.0, 32.0, 45.0}) {
+                const double u1 = portAirVelocity(one, f, P), u2 = portAirVelocity(dbl, f, 2.0 * P);
+                if (relDiff(u2, u1) > 1e-3) dblOk = false;
+            }
+        std::printf("     32 Hz, 200 W/driver: port velocity 1 driver/1 port = %.3f m/s, 2 drivers/2 ports = %.3f m/s\n",
+                    portAirVelocity(one, 32.0, 200.0), portAirVelocity(dbl, 32.0, 400.0));
+        check(dblOk, "vented: doubled system (2 drivers, 2 ports) keeps the single system's port velocity");
+
+        // Bandpass: the same holds for each chamber's ports independently.
+        auto bpSame = [&](const BoxModel &a, const BoxModel &b) {
+            for (double P : {1.0, 100.0})
+                for (double f : {30.0, 45.0, 60.0, 80.0}) {
+                    const auto x = bandpassSolve(a, f, P), y = bandpassSolve(b, f, P);
+                    if (std::max({ relDiff(x.uFront, y.uFront), relDiff(std::abs(x.cone), std::abs(y.cone)),
+                                   relDiff(x.Zin, y.Zin),
+                                   y.uRear > 0.0 ? relDiff(x.uRear, y.uRear) : 0.0 }) > 1e-6)
+                        return false;
+                }
+            return true;
+        };
+        BoxModel b4two = makeBP4(); b4two.numPortsFront = 2;
+        BoxModel b4fat = makeBP4(); b4fat.portFrontWidth_mm *= std::sqrt(2.0);
+        check(bpSame(b4two, b4fat), "BP4: 2 front ports compress like 1 port of twice the area");
+        BoxModel b6twoF = makeBP6(); b6twoF.numPortsFront = 2;
+        BoxModel b6fatF = makeBP6(); b6fatF.portFrontWidth_mm *= std::sqrt(2.0);
+        check(bpSame(b6twoF, b6fatF), "BP6: 2 front ports compress like 1 port of twice the area");
+        BoxModel b6twoR = makeBP6(); b6twoR.numPorts = 2;
+        BoxModel b6fatR = makeBP6(); b6fatR.portWidth_mm *= std::sqrt(2.0);
+        check(bpSame(b6twoR, b6fatR), "BP6: 2 rear ports compress like 1 port of twice the area");
+    }
+
     return g_failures == 0 ? 0 : 1;
 }

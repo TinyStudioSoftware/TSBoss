@@ -19,6 +19,10 @@ protected:
     void paintEvent(QPaintEvent *) override;
 private:
     std::optional<cabingain::CabinEnv> m_cabin;
+    // Auto-range hysteresis: last applied bounds — the axis only moves when
+    // data would clip, or retreats by more than 5 dB (mutable: updated from
+    // paintEvent, which is const-ish state bookkeeping, not painting input).
+    std::optional<double> m_autoYMin, m_autoYMax;
 };
 
 /// Group delay [ms] vs frequency.

@@ -31,9 +31,11 @@ struct BPAmps { Cpx cone, rearPort, frontPort; };
 // tuning-shift term (it defaults to 0 / off in v1); Map is velocity-independent here.
 
 // Velocity-aware per-chamber acoustic impedance. u = port air velocity [m/s];
-// Ap = per-port area [m²]; flare selects the turbulent loss coefficient.
+// Ap = per-port area [m²]; flare selects the turbulent loss coefficient;
+// nPorts = identical ports on this chamber (their turbulent loss combines in
+// parallel — see pp::portTurbR).
 inline Cpx chamberAcousticZ(double Vb_L, double fb, double QL_, double omega,
-                            double u, double Ap, int flare)
+                            double u, double Ap, int flare, int nPorts)
 {
     const double Vb  = Vb_L * 1e-3;
     const double Cab = Vb / (RHO * g_C * g_C);
@@ -42,13 +44,13 @@ inline Cpx chamberAcousticZ(double Vb_L, double fb, double QL_, double omega,
     const double omegab  = 2.0 * PI * fb;
     const double Map     = 1.0 / (omegab*omegab*Cab);
     const double Rp_visc = omegab * Map / std::max(QL_, 0.1);
-    const double Rp_turb = portTurbR(u, Ap, flare);
+    const double Rp_turb = portTurbR(u, Ap, flare, nPorts);
     const Cpx Zport(Rp_visc + Rp_turb, omega*Map);
     return Zcab * Zport / (Zcab + Zport);
 }
 
 inline Cpx chamberPortFlow(const Cpx &Sdv, double Vb_L, double fb, double QL_, double omega,
-                           double u, double Ap, int flare)
+                           double u, double Ap, int flare, int nPorts)
 {
     if (fb <= 0.0 || Vb_L <= 0.0) return Cpx(0.0, 0.0);
     const double Vb  = Vb_L * 1e-3;
@@ -56,7 +58,7 @@ inline Cpx chamberPortFlow(const Cpx &Sdv, double Vb_L, double fb, double QL_, d
     const double omegab  = 2.0 * PI * fb;
     const double Map     = 1.0 / (omegab*omegab*Cab);
     const double Rp_visc = omegab * Map / std::max(QL_, 0.1);
-    const double Rp_turb = portTurbR(u, Ap, flare);
+    const double Rp_turb = portTurbR(u, Ap, flare, nPorts);
     const Cpx Zcab(0.0, -1.0/(omega*Cab));
     const Cpx Zport(Rp_visc + Rp_turb, omega*Map);
     const Cpx Za = Zcab * Zport / (Zcab + Zport);
@@ -87,9 +89,11 @@ inline BPCore bandpassCore(const BoxModel &m, double f, bool bp6,
     const double ApFront = std::max(portFrontArea_m2(m), 1e-9);
 
     const Cpx ZaRear  = chamberAcousticZ(m.volumeL,       rearFb,    rearQL,
-                                         omega, uRear,  ApRear,  m.portFlare);
+                                         omega, uRear,  ApRear,  m.portFlare,
+                                         m.numPorts);
     const Cpx ZaFront = chamberAcousticZ(m.volumeFront_L, m.fbFront, m.QLFront,
-                                         omega, uFront, ApFront, m.portFrontFlare);
+                                         omega, uFront, ApFront, m.portFrontFlare,
+                                         m.numPortsFront);
     const Cpx Za_total = ZaRear + ZaFront;
 
     const Cpx Ze(Re_eff, 0.0);
@@ -99,14 +103,16 @@ inline BPCore bandpassCore(const BoxModel &m, double f, bool bp6,
     const Cpx v   = Cpx(BL) / denom;
     const Cpx Sdv = Sd * v;
     const Cpx Zmot = Zm + Cpx(Sd*Sd)*Za_total;
-    const double Zin = std::abs(Ze + Cpx(BL*BL) / Zmot);
+    const double Zin = ds.zScale * std::abs(Ze + Cpx(BL*BL) / Zmot);   // per amp
 
     BPCore c;
     c.cone      = Sdv;
     c.rearPort  = chamberPortFlow(Sdv, m.volumeL,       rearFb,    rearQL,
-                                  omega, uRear,  ApRear,  m.portFlare);
+                                  omega, uRear,  ApRear,  m.portFlare,
+                                  m.numPorts);
     c.frontPort = chamberPortFlow(Sdv, m.volumeFront_L, m.fbFront, m.QLFront,
-                                  omega, uFront, ApFront, m.portFrontFlare);
+                                  omega, uFront, ApFront, m.portFrontFlare,
+                                  m.numPortsFront);
     c.Zin = Zin;
     return c;
 }
@@ -129,7 +135,7 @@ inline BPSolution bandpassSolve(const BoxModel &m, double f, double power)
     BPCore c{};
     for (int i = 0; i < 24; ++i) {
         c = bandpassCore(m, f, bp6, uRear, uFront);
-        const double V = (c.Zin > 0.0 && power > 0.0) ? std::sqrt(power * c.Zin) : 0.0;
+        const double V = driveVoltage(m, power, c.Zin);   // power = total into the system
         const double tgtR = bp6 ? std::abs(c.rearPort) * V / (NRear * ApRear) : 0.0;
         const double tgtF =        std::abs(c.frontPort) * V / (NFront * ApFront);
         const double nR = uRear  + alpha * (tgtR - uRear);

@@ -20,6 +20,7 @@ inline bool isBP6      (const BoxModel &m) { return m.encType == BoxModel::EncTy
 inline bool isBandpass (const BoxModel &m) { return isBP4(m) || isBP6(m); }
 inline bool isPorted   (const BoxModel &m) { return isVented(m) || isBandpass(m); }
 inline bool isSealed   (const BoxModel &m) { return m.encType == BoxModel::EncType::Sealed;    }
+inline bool isTL       (const BoxModel &m) { return m.encType == BoxModel::EncType::TransmissionLine; }
 
 // Plot colour accessors — read live from the global Theme so a theme
 // switch immediately changes the canvas without restarting.

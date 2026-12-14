@@ -28,9 +28,25 @@ QJsonObject modelToJson(const BoxModel &m)
         case BoxModel::EncType::IB:        s = "ib";        break;
         case BoxModel::EncType::Bandpass4: s = "bandpass4"; break;
         case BoxModel::EncType::Bandpass6: s = "bandpass6"; break;
+        case BoxModel::EncType::TransmissionLine: s = "line"; break;
         }
         obj["encType"] = s;
     }
+    // Transmission-line geometry
+    obj["lineLength_cm"]        = m.lineLength_cm;
+    obj["lineShape"]            = m.lineShape;
+    obj["lineDiameter_mm"]      = m.lineDiameter_mm;
+    obj["lineWidth_mm"]         = m.lineWidth_mm;
+    obj["lineHeight_mm"]        = m.lineHeight_mm;
+    obj["lineMouthDiameter_mm"] = m.lineMouthDiameter_mm;
+    obj["lineMouthWidth_mm"]    = m.lineMouthWidth_mm;
+    obj["lineMouthHeight_mm"]   = m.lineMouthHeight_mm;
+    obj["lineStuffing_kgm3"]    = m.lineStuffing_kgm3;
+    obj["lineDriverOffset_pct"]  = m.lineDriverOffset_pct;
+    obj["lineDriver2Offset_pct"] = m.lineDriver2Offset_pct;
+    obj["lineDualDriver"]        = m.lineDualDriver;
+    obj["lineDualFlip"]          = m.lineDualFlip;
+    obj["lineClosedEnd"]         = m.lineClosedEnd;
     // Legacy bools so builds that predate encType can still read the file
     obj["isVented"] = m.encType == BoxModel::EncType::Vented
                    || m.encType == BoxModel::EncType::Bandpass4
@@ -100,6 +116,7 @@ BoxModel modelFromJson(const QJsonObject &obj)
         else if (s == "ib")        m.encType = BoxModel::EncType::IB;
         else if (s == "bandpass4") m.encType = BoxModel::EncType::Bandpass4;
         else if (s == "bandpass6") m.encType = BoxModel::EncType::Bandpass6;
+        else if (s == "line")      m.encType = BoxModel::EncType::TransmissionLine;
         else                       m.encType = BoxModel::EncType::Sealed;
     } else if (obj["isInfiniteBaffle"].toBool(false)) {
         m.encType = BoxModel::EncType::IB;
@@ -110,6 +127,20 @@ BoxModel modelFromJson(const QJsonObject &obj)
     }
     m.fb             = obj["fb"].toDouble(35.0);
     m.QL             = obj["QL"].toDouble(7.0);
+    m.lineLength_cm        = obj["lineLength_cm"].toDouble(120.0);
+    m.lineShape            = std::clamp(obj["lineShape"].toInt(0), 0, 1);
+    m.lineDiameter_mm      = obj["lineDiameter_mm"].toDouble(100.0);
+    m.lineWidth_mm         = obj["lineWidth_mm"].toDouble(200.0);
+    m.lineHeight_mm        = obj["lineHeight_mm"].toDouble(100.0);
+    m.lineMouthDiameter_mm = obj["lineMouthDiameter_mm"].toDouble(0.0);
+    m.lineMouthWidth_mm    = obj["lineMouthWidth_mm"].toDouble(0.0);
+    m.lineMouthHeight_mm   = obj["lineMouthHeight_mm"].toDouble(0.0);
+    m.lineStuffing_kgm3    = obj["lineStuffing_kgm3"].toDouble(0.0);
+    m.lineDriverOffset_pct  = obj["lineDriverOffset_pct"].toDouble(0.0);
+    m.lineDriver2Offset_pct = obj["lineDriver2Offset_pct"].toDouble(0.0);
+    m.lineDualDriver        = obj["lineDualDriver"].toInt(0);
+    m.lineDualFlip          = obj["lineDualFlip"].toInt(0);
+    m.lineClosedEnd         = obj["lineClosedEnd"].toInt(0);
     m.volumeFront_L      = obj["volumeFront_L"].toDouble(40.0);
     m.fbFront            = obj["fbFront"].toDouble(60.0);
     m.QLFront            = obj["QLFront"].toDouble(7.0);

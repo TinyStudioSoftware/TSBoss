@@ -4,6 +4,7 @@
 #include "portphysics.h"
 #include "bandpassphysics.h"
 #include "bandpassalign.h"
+#include "linephysics.h"
 #include "tscalculator.h"
 #include "diagrams/portdiagram.h"
 #include "noscrollspinbox.h"
@@ -955,7 +956,7 @@ void EnclosureWidget::buildUi()
         m_encType = new QComboBox;
         m_encType->addItems({"Sealed", "Vented (Ported)",
                              "Bandpass 4th-order", "Bandpass 6th-order",
-                             "Infinite Baffle"});
+                             "Infinite Baffle", "Transmission Line"});
         form->addRow(mkFormLabel("Type:"), m_encType);
 
         // Create all chamber widgets first, then add rows in desired order.
@@ -1020,7 +1021,167 @@ void EnclosureWidget::buildUi()
         m_chambersQL = mkWheelSpin(0.5, 50.0, 1, 0.1, "");
         m_chambersQL->setValue(7.0);
 
-        // Layout order: rear vol → vented fb/QL → rear fb/QL (BP6) → front vol → front fb/QL
+        // Transmission line: duct length / internal diameter / far-end toggle
+        m_lineLenLabel = new QLabel("LINE LEN");
+        m_lineLenLabel->setStyleSheet(themed(
+            "font-family:'IBM Plex Sans',sans-serif; font-weight:600;"
+            "font-size:8.5pt; color:%accent%; letter-spacing:1.5px;"));
+        // Display in metres (a duct is a metres-scale thing); model stores cm.
+        m_lineLength = mkWheelSpin(0.10, 10.00, 2, 0.05, " m");
+        m_lineLength->setValue(1.20);
+
+        m_lineShapeLbl = new QLabel("SHAPE");
+        m_lineShapeLbl->setStyleSheet(themed(
+            "font-family:'IBM Plex Sans',sans-serif; font-weight:600;"
+            "font-size:8.5pt; color:%accent%; letter-spacing:1.5px;"));
+        m_lineShape = new QComboBox;
+        m_lineShape->addItems({"Round", "Rectangular"});
+        m_lineShape->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+
+        m_lineDiaLabel = new QLabel("LINE Ø");
+        m_lineDiaLabel->setStyleSheet(themed(
+            "font-family:'IBM Plex Sans',sans-serif; font-weight:600;"
+            "font-size:8.5pt; color:%accent%; letter-spacing:1.5px;"));
+        m_lineDiameter = mkWheelSpin(20.0, 600.0, 1, 5.0, " mm");
+        m_lineDiameter->setValue(100.0);
+
+        m_lineWLabel = new QLabel("LINE W");
+        m_lineWLabel->setStyleSheet(themed(
+            "font-family:'IBM Plex Sans',sans-serif; font-weight:600;"
+            "font-size:8.5pt; color:%accent%; letter-spacing:1.5px;"));
+        m_lineW = mkWheelSpin(20.0, 1000.0, 0, 10.0, " mm");
+        m_lineW->setValue(200.0);
+
+        m_lineHLabel = new QLabel("LINE H");
+        m_lineHLabel->setStyleSheet(themed(
+            "font-family:'IBM Plex Sans',sans-serif; font-weight:600;"
+            "font-size:8.5pt; color:%accent%; letter-spacing:1.5px;"));
+        m_lineH = mkWheelSpin(20.0, 1000.0, 0, 10.0, " mm");
+        m_lineH->setValue(100.0);
+
+        m_lineMouthLabel = new QLabel("MOUTH Ø");
+        m_lineMouthLabel->setStyleSheet(themed(
+            "font-family:'IBM Plex Sans',sans-serif; font-weight:600;"
+            "font-size:8.5pt; color:%accent%; letter-spacing:1.5px;"));
+        m_lineMouth = mkWheelSpin(0.0, 600.0, 0, 5.0, " mm");
+        m_lineMouth->setValue(0.0);
+        m_lineMouth->setSpecialValueText("= line Ø");
+        m_lineMouth->setToolTip(
+            "Exit (mouth) diameter — the duct tapers conically from the line bore\n"
+            "to this at the open end. \"= line Ø\" keeps it straight; smaller tunes\n"
+            "the pipe lower, larger tunes it higher.");
+
+        m_lineMouthWLabel = new QLabel("MOUTH W");
+        m_lineMouthWLabel->setStyleSheet(themed(
+            "font-family:'IBM Plex Sans',sans-serif; font-weight:600;"
+            "font-size:8.5pt; color:%accent%; letter-spacing:1.5px;"));
+        m_lineMouthW = mkWheelSpin(0.0, 1000.0, 0, 10.0, " mm");
+        m_lineMouthW->setValue(0.0);
+        m_lineMouthW->setSpecialValueText("= line");
+        m_lineMouthW->setToolTip(
+            "Mouth width — with MOUTH H it sets the exit opening the duct tapers\n"
+            "to. Leave either at \"= line\" for a straight duct.");
+
+        m_lineMouthHLabel = new QLabel("MOUTH H");
+        m_lineMouthHLabel->setStyleSheet(themed(
+            "font-family:'IBM Plex Sans',sans-serif; font-weight:600;"
+            "font-size:8.5pt; color:%accent%; letter-spacing:1.5px;"));
+        m_lineMouthH = mkWheelSpin(0.0, 1000.0, 0, 10.0, " mm");
+        m_lineMouthH->setValue(0.0);
+        m_lineMouthH->setSpecialValueText("= line");
+        m_lineMouthH->setToolTip(m_lineMouthW->toolTip());
+
+        m_lineStuffLabel = new QLabel("STUFFING");
+        m_lineStuffLabel->setStyleSheet(themed(
+            "font-family:'IBM Plex Sans',sans-serif; font-weight:600;"
+            "font-size:8.5pt; color:%accent%; letter-spacing:1.5px;"));
+        m_lineStuffing = mkWheelSpin(0.0, 30.0, 1, 1.0, " kg/m³");
+        m_lineStuffing->setValue(0.0);
+        m_lineStuffing->setSpecialValueText("none");
+        m_lineStuffing->setToolTip(
+            "Damping-fill density (polyester wool). Damps the comb modes above\n"
+            "f¼ and smooths the response; typical 8–16 kg/m³, heavy 20–24.");
+
+        m_lineOffsetLabel = new QLabel("DRIVER POS");
+        m_lineOffsetLabel->setStyleSheet(themed(
+            "font-family:'IBM Plex Sans',sans-serif; font-weight:600;"
+            "font-size:8.5pt; color:%accent%; letter-spacing:1.5px;"));
+        m_lineOffset = mkWheelSpin(0.0, 45.0, 2, 0.5, " %");
+        m_lineOffset->setValue(0.0);
+        m_lineOffset->setSpecialValueText("at end");
+        m_lineOffsetInfo = new QLabel;
+        m_lineOffsetInfo->setStyleSheet(themed(
+            "font-family:'IBM Plex Mono',monospace; font-size:8pt; color:%muted%;"));
+
+        m_lineOff2Label = new QLabel("DRV 2 POS");
+        m_lineOff2Label->setStyleSheet(themed(
+            "font-family:'IBM Plex Sans',sans-serif; font-weight:600;"
+            "font-size:8.5pt; color:%accent%; letter-spacing:1.5px;"));
+        m_lineOffset2 = mkWheelSpin(0.0, 45.0, 2, 0.5, " %");
+        m_lineOffset2->setValue(0.0);
+        m_lineOffset2->setSpecialValueText("at end");
+        m_lineOffset2->setToolTip(
+            "Second driver's position, measured from ITS end of the line\n"
+            "(% of length). \"at end\" = mounted at the end cap.");
+
+        // Far-end mode for isobaric TL: radio trio replaces the checkbox.
+        m_lineEndOpen   = new QRadioButton("Open end");
+        m_lineEndClosed = new QRadioButton("Closed end");
+        m_lineEndDual   = new QRadioButton("Drivers at each end");
+        const QString endStyle = themed(
+            "QRadioButton{color:%accent%; font-family:'IBM Plex Sans',sans-serif;"
+            " font-size:8pt; padding-left:2px;}");
+        for (auto *rb : {m_lineEndOpen, m_lineEndClosed, m_lineEndDual})
+            rb->setStyleSheet(endStyle);
+        m_lineEndDual->setToolTip(
+            "Isobaric experiment: one driver at EACH end of a closed duct, rears\n"
+            "coupled through the line, both fronts radiating. Uses DRIVER POS and\n"
+            "DRV 2 POS (each measured from its own end). Pair wiring follows the\n"
+            "Series/Parallel setting.");
+        m_lineEndOpen->setChecked(true);
+        auto *endGrp = new QButtonGroup(this);
+        endGrp->addButton(m_lineEndOpen,   0);
+        endGrp->addButton(m_lineEndClosed, 1);
+        endGrp->addButton(m_lineEndDual,   2);
+        m_lineEndRow = new QWidget;
+        {
+            auto *v = new QVBoxLayout(m_lineEndRow);
+            v->setContentsMargins(0, 2, 0, 2);
+            v->setSpacing(2);
+            v->addWidget(m_lineEndOpen);
+            v->addWidget(m_lineEndClosed);
+            v->addWidget(m_lineEndDual);
+        }
+        connect(endGrp, &QButtonGroup::idClicked,
+                this, [this](int) { refreshLineShapeRows(); onParamChanged(); });
+
+        m_lineFlipChk = new QCheckBox("Reverse driver 2 polarity");
+        m_lineFlipChk->setStyleSheet(themed(
+            "QCheckBox{color:%accent%; font-family:'IBM Plex Sans',sans-serif;"
+            " font-size:8pt; padding-left:8px;}"));
+        m_lineFlipChk->setToolTip(
+            "Push-pull experiment: driver 2 wired in reverse. A symmetric pair\n"
+            "cancels its room output completely and pumps air through the line\n"
+            "(exciting the odd column modes the in-phase pair silences); offset\n"
+            "the drivers to make it radiate again.");
+        connect(m_lineFlipChk, &QCheckBox::toggled,
+                this, &EnclosureWidget::onParamChanged);
+        m_lineOffset->setToolTip(
+            "Driver position along the line, measured from the closed end\n"
+            "(% of length). \"at end\" = classic pipe. Offsetting adds a closed\n"
+            "stub behind the driver that nulls pipe modes — ~33 % cancels the\n"
+            "3rd harmonic (the Voigt trick), smoothing the comb without stuffing.");
+
+        m_lineClosedChk = new QCheckBox("Closed far end");
+        m_lineClosedChk->setStyleSheet(themed(
+            "QCheckBox{color:%accent%; font-family:'IBM Plex Sans',sans-serif;"
+            " font-size:8pt; padding-left:8px;}"));
+        m_lineClosedChk->setToolTip(
+            "Rigid cap on the far end: behaves as a sealed box of the duct volume\n"
+            "plus the duct's standing-wave modes. Unchecked = open pipe\n"
+            "(quarter-wave line, rear wave exits the far end).");
+
+        // Layout order: rear vol → vented fb/QL → rear fb/QL (BP6) → front vol → front fb/QL → line
         form->addRow(m_volLabel,         m_volume);
         form->addRow(m_chambersFbLabel,  m_chambersFb);
         form->addRow(m_chambersQLLabel,  m_chambersQL);
@@ -1029,6 +1190,21 @@ void EnclosureWidget::buildUi()
         form->addRow(m_volFrontLabel, m_volumeFront);
         form->addRow(m_fbFrontLabel,  m_inFbFront);
         form->addRow(m_qlFrontLabel,  m_inQLFront);
+        form->addRow(m_lineLenLabel,   m_lineLength);
+        form->addRow(m_lineShapeLbl,   m_lineShape);
+        form->addRow(m_lineDiaLabel,   m_lineDiameter);
+        form->addRow(m_lineWLabel,     m_lineW);
+        form->addRow(m_lineHLabel,     m_lineH);
+        form->addRow(m_lineMouthLabel,  m_lineMouth);
+        form->addRow(m_lineMouthWLabel, m_lineMouthW);
+        form->addRow(m_lineMouthHLabel, m_lineMouthH);
+        form->addRow(m_lineStuffLabel,  m_lineStuffing);
+        form->addRow(m_lineOffsetLabel, m_lineOffset);
+        form->addRow(m_lineOff2Label,   m_lineOffset2);
+        form->addRow(m_lineOffsetInfo);
+        form->addRow(m_lineClosedChk);
+        form->addRow(m_lineEndRow);
+        form->addRow(m_lineFlipChk);
 
         for (QWidget *w : {static_cast<QWidget*>(m_volFrontLabel),
                            static_cast<QWidget*>(m_volumeFront),
@@ -1039,7 +1215,33 @@ void EnclosureWidget::buildUi()
                            static_cast<QWidget*>(m_fbRearBpLabel),
                            static_cast<QWidget*>(m_inFbRearBp),
                            static_cast<QWidget*>(m_qlRearBpLabel),
-                           static_cast<QWidget*>(m_inQLRearBp)})
+                           static_cast<QWidget*>(m_inQLRearBp),
+                           static_cast<QWidget*>(m_lineLenLabel),
+                           static_cast<QWidget*>(m_lineLength),
+                           static_cast<QWidget*>(m_lineShapeLbl),
+                           static_cast<QWidget*>(m_lineShape),
+                           static_cast<QWidget*>(m_lineDiaLabel),
+                           static_cast<QWidget*>(m_lineDiameter),
+                           static_cast<QWidget*>(m_lineWLabel),
+                           static_cast<QWidget*>(m_lineW),
+                           static_cast<QWidget*>(m_lineHLabel),
+                           static_cast<QWidget*>(m_lineH),
+                           static_cast<QWidget*>(m_lineMouthLabel),
+                           static_cast<QWidget*>(m_lineMouth),
+                           static_cast<QWidget*>(m_lineMouthWLabel),
+                           static_cast<QWidget*>(m_lineMouthW),
+                           static_cast<QWidget*>(m_lineMouthHLabel),
+                           static_cast<QWidget*>(m_lineMouthH),
+                           static_cast<QWidget*>(m_lineStuffLabel),
+                           static_cast<QWidget*>(m_lineStuffing),
+                           static_cast<QWidget*>(m_lineOffsetLabel),
+                           static_cast<QWidget*>(m_lineOffset),
+                           static_cast<QWidget*>(m_lineOff2Label),
+                           static_cast<QWidget*>(m_lineOffset2),
+                           static_cast<QWidget*>(m_lineOffsetInfo),
+                           static_cast<QWidget*>(m_lineClosedChk),
+                           static_cast<QWidget*>(m_lineEndRow),
+                           static_cast<QWidget*>(m_lineFlipChk)})
             w->setVisible(false);
 
         // IB ∞ glyph
@@ -1055,9 +1257,18 @@ void EnclosureWidget::buildUi()
         chambersMain->addLayout(form);
 
         for (auto *spin : {m_volume, m_volumeFront, m_inFbFront, m_inQLFront,
-                           m_inFbRearBp, m_inQLRearBp})
+                           m_inFbRearBp, m_inQLRearBp, m_lineLength, m_lineDiameter,
+                           m_lineW, m_lineH, m_lineMouth, m_lineMouthW, m_lineMouthH,
+                           m_lineStuffing, m_lineOffset, m_lineOffset2})
             connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
                     this, &EnclosureWidget::onParamChanged);
+        connect(m_lineClosedChk, &QCheckBox::toggled,
+                this, &EnclosureWidget::onParamChanged);
+        connect(m_lineShape, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                this, [this] { refreshLineShapeRows(); onParamChanged(); });
+        for (auto *sp : {m_lineLength, m_lineOffset, m_lineOffset2})
+            connect(sp, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                    this, &EnclosureWidget::refreshLineShapeRows);
 
         // Vented fb/QL in Chambers tab: sync to Port tab m_inFb/m_inQL (authoritative)
         connect(m_chambersFb, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
@@ -1118,7 +1329,8 @@ void EnclosureWidget::buildUi()
         };
         auto addResRow = [&](int r, const QString &lbl, QLabel *&out,
                              const QString &unit, QLabel *&lblOut,
-                             const QString &tip = QString()) {
+                             const QString &tip = QString(),
+                             QLabel **unitOut = nullptr) {
             lblOut = mkResultLbl(lbl);
             out = mkBigValue();
             auto *u = new QLabel(unit);
@@ -1127,11 +1339,12 @@ void EnclosureWidget::buildUi()
             grid->addWidget(lblOut, r, 0);
             grid->addWidget(out,    r, 1);
             grid->addWidget(u,      r, 2);
+            if (unitOut) *unitOut = u;
         };
         QLabel *dummy = nullptr;
-        addResRow(0, "α:",    m_resAlpha, "",    dummy,
+        addResRow(0, "α:",    m_resAlpha, "",    m_resLblAlpha,
                   "Compliance ratio α = Vas / Vb — air-spring stiffness relative "
-                  "to the driver suspension.");
+                  "to the driver suspension.", &m_resAlphaUnit);
         addResRow(1, "Fc:",   m_resFc,    "Hz",  m_resLblFc,
                   "System resonance: Fc (sealed), fb (vented tuning) or fb_f "
                   "(bandpass front chamber).");
@@ -1145,6 +1358,20 @@ void EnclosureWidget::buildUi()
                   "Reference efficiency — acoustic output per electrical watt.");
         addResRow(5, "SPL:",  m_resSpl,   "dB",  dummy,
                   "Reference sensitivity at 1 W / 1 m implied by η₀.");
+        // Transmission-line geometry readouts (rows shown only for TL)
+        addResRow(6, "Ø_eq:",  m_resEq,    "mm", m_resLblEq,
+                  "Equal-area equivalent diameter of the line bore — a "
+                  "rectangular W×H duct behaves as this round bore.", &m_resEqUnit);
+        addResRow(7, "Walls:", m_resWalls, "m²", m_resLblWalls,
+                  "Internal wall surface area of the duct — the lining/stuffing "
+                  "surface a build is cut for.", &m_resWallsUnit);
+        for (QWidget *w : {static_cast<QWidget*>(m_resLblEq),
+                           static_cast<QWidget*>(m_resEq),
+                           static_cast<QWidget*>(m_resEqUnit),
+                           static_cast<QWidget*>(m_resLblWalls),
+                           static_cast<QWidget*>(m_resWalls),
+                           static_cast<QWidget*>(m_resWallsUnit)})
+            w->setVisible(false);
         chambersMain->addLayout(grid);
     }
     chambersMain->addStretch();
@@ -1826,6 +2053,10 @@ void EnclosureWidget::updateModelList()
             tag = QString("[fb=%1, F3=%2]")
                 .arg(m.fb > 0 ? QString::number(m.fb, 'f', 1) : "–")
                 .arg(m.f3 > 0 ? QString::number(m.f3, 'f', 1) : "–");
+        } else if (isTL(m)) {
+            tag = QString("[f¼=%1, F3=%2]")
+                .arg(m.Fc > 0 ? QString::number(m.Fc, 'f', 1) : "–")
+                .arg(m.f3 > 0 ? QString::number(m.f3, 'f', 1) : "–");
         } else {
             tag = QString("[Fc=%1, Qtc=%2]")
                 .arg(m.Fc  > 0 ? QString::number(m.Fc,  'f', 1) : "–")
@@ -2134,30 +2365,93 @@ void EnclosureWidget::onViewDriverParams()
 
 // ── Parameter editing ────────────────────────────────────────────
 
+// TL bore rows: Ø for round, W/H for rectangular, plus the cross-section
+// readout — the number a rectangular build is actually sized by.
+void EnclosureWidget::refreshLineShapeRows()
+{
+    const bool tl = m_activeIdx >= 0 && m_activeIdx < m_models.size()
+                 && isTL(m_models[m_activeIdx]);
+    const bool rect = m_lineShape && m_lineShape->currentIndex() == 1;
+    if (m_lineShapeLbl) m_lineShapeLbl->setVisible(tl);
+    if (m_lineShape)    m_lineShape   ->setVisible(tl);
+    if (m_lineDiaLabel) m_lineDiaLabel->setVisible(tl && !rect);
+    if (m_lineDiameter) m_lineDiameter->setVisible(tl && !rect);
+    if (m_lineWLabel)   m_lineWLabel  ->setVisible(tl && rect);
+    if (m_lineW)        m_lineW       ->setVisible(tl && rect);
+    if (m_lineHLabel)   m_lineHLabel  ->setVisible(tl && rect);
+    if (m_lineH)        m_lineH       ->setVisible(tl && rect);
+    if (m_lineMouthLabel)  m_lineMouthLabel ->setVisible(tl && !rect);
+    if (m_lineMouth)       m_lineMouth      ->setVisible(tl && !rect);
+    if (m_lineMouthWLabel) m_lineMouthWLabel->setVisible(tl && rect);
+    if (m_lineMouthW)      m_lineMouthW     ->setVisible(tl && rect);
+    if (m_lineMouthHLabel) m_lineMouthHLabel->setVisible(tl && rect);
+    if (m_lineMouthH)      m_lineMouthH     ->setVisible(tl && rect);
+
+    // Far-end mode: plain checkbox normally; for an isobaric TL the radio trio
+    // takes over (open / closed / drivers-at-each-end + second driver position).
+    const bool iso  = m_mounting && m_mounting->currentIndex() == 1;
+    const bool dual = tl && iso && m_lineEndDual && m_lineEndDual->isChecked();
+    if (m_lineClosedChk) m_lineClosedChk->setVisible(tl && !iso);
+    if (m_lineEndRow)    m_lineEndRow   ->setVisible(tl && iso);
+    if (m_lineOff2Label) m_lineOff2Label->setVisible(dual);
+    if (m_lineOffset2)   m_lineOffset2  ->setVisible(dual);
+    if (m_lineFlipChk)   m_lineFlipChk  ->setVisible(dual);
+
+    if (m_lineOffsetInfo) {
+        m_lineOffsetInfo->setVisible(tl);
+        if (tl && m_lineOffset && m_lineLength) {
+            const double L     = m_lineLength->value();
+            const double pos_m = L * m_lineOffset->value() / 100.0;
+            if (dual && m_lineOffset2) {
+                const double pos2_m = L * m_lineOffset2->value() / 100.0;
+                m_lineOffsetInfo->setText(
+                    QString("drivers %1 m / %2 m from their ends")
+                        .arg(pos_m, 0, 'f', 3).arg(pos2_m, 0, 'f', 3));
+            } else {
+                m_lineOffsetInfo->setText(pos_m > 0.0
+                    ? QString("driver %1 m from the closed end").arg(pos_m, 0, 'f', 3)
+                    : QStringLiteral("driver at the closed end"));
+            }
+        }
+    }
+}
+
 void EnclosureWidget::onEncTypeChanged(int index)
 {
     if (m_updating) return;
     if (m_activeIdx < 0 || m_activeIdx >= m_models.size()) return;
     using ET = BoxModel::EncType;
-    // Combo order: Sealed(0), Vented(1), BP4(2), BP6(3), IB(4)
-    static const ET kComboToType[] = { ET::Sealed, ET::Vented, ET::Bandpass4, ET::Bandpass6, ET::IB };
-    m_models[m_activeIdx].encType = kComboToType[std::clamp(index, 0, 4)];
+    // Combo order: Sealed(0), Vented(1), BP4(2), BP6(3), IB(4), TL(5)
+    static const ET kComboToType[] = { ET::Sealed, ET::Vented, ET::Bandpass4, ET::Bandpass6,
+                                       ET::IB, ET::TransmissionLine };
+    m_models[m_activeIdx].encType = kComboToType[std::clamp(index, 0, 5)];
     const BoxModel &cur = m_models[m_activeIdx];
     const bool sealed = isSealed(cur);
     const bool vented = isVented(cur);
     const bool ib     = isIB(cur);
+    const bool tl     = isTL(cur);
     const bool ported = isPorted(cur);  // vented or bandpass
     const bool bandpass = isBandpass(cur);
     const bool bp4 = isBP4(cur);
     const bool bp6 = isBP6(cur);
 
     if (m_volLabel) {
-        m_volLabel->setVisible(!ib);
+        m_volLabel->setVisible(!ib && !tl);
         if (bp4)      m_volLabel->setText("REAR (sealed)");
         else if (bp6) m_volLabel->setText("REAR");
         else          m_volLabel->setText("BOX VOL");
     }
-    if (m_volume)   m_volume  ->setVisible(!ib);
+    if (m_volume)   m_volume  ->setVisible(!ib && !tl);
+    if (m_lineLenLabel)   m_lineLenLabel  ->setVisible(tl);
+    if (m_lineLength)     m_lineLength    ->setVisible(tl);
+    if (m_lineMouthLabel) m_lineMouthLabel->setVisible(tl);
+    if (m_lineMouth)      m_lineMouth     ->setVisible(tl);
+    if (m_lineStuffLabel)  m_lineStuffLabel ->setVisible(tl);
+    if (m_lineStuffing)    m_lineStuffing   ->setVisible(tl);
+    if (m_lineOffsetLabel) m_lineOffsetLabel->setVisible(tl);
+    if (m_lineOffset)      m_lineOffset     ->setVisible(tl);
+    if (m_lineClosedChk)   m_lineClosedChk  ->setVisible(tl);
+    refreshLineShapeRows();
     if (m_volFrontLabel) {
         m_volFrontLabel->setVisible(bandpass);
         m_volFrontLabel->setText(bp6 ? "FRONT VOL" : "FRONT VOL (ported)");
@@ -2216,7 +2510,23 @@ void EnclosureWidget::onEncTypeChanged(int index)
     recalculate(m_activeIdx);
     updateModelList();
     updatePlot();
-    if (m_resLblFc)  m_resLblFc ->setText(isBandpass(cur) ? "fb_f:" : (ported ? "fb:"  : "Fc:"));
+    if (m_resLblFc)  m_resLblFc ->setText(isBandpass(cur) ? "fb_f:"
+                                          : tl ? "f¼:" : (ported ? "fb:"  : "Fc:"));
+    if (m_resLblAlpha) {
+        m_resLblAlpha->setText(tl ? "Area:" : "α:");
+        m_resLblAlpha->setToolTip(tl
+            ? "Internal cross-section area of the line bore."
+            : "Compliance ratio α = Vas / Vb — air-spring stiffness relative "
+              "to the driver suspension.");
+    }
+    if (m_resAlphaUnit) m_resAlphaUnit->setText(tl ? "cm²" : "");
+    for (QWidget *w : {static_cast<QWidget*>(m_resLblEq),
+                       static_cast<QWidget*>(m_resEq),
+                       static_cast<QWidget*>(m_resEqUnit),
+                       static_cast<QWidget*>(m_resLblWalls),
+                       static_cast<QWidget*>(m_resWalls),
+                       static_cast<QWidget*>(m_resWallsUnit)})
+        if (w) w->setVisible(tl);
     if (m_resLblQtc) m_resLblQtc->setText(isBandpass(cur) ? "Ripple:" : (ported ? "–:" : "Qtc:"));
     if (m_resLblQtc) m_resLblQtc->setVisible(sealed || isBandpass(cur));
     if (m_resQtc)    m_resQtc   ->setVisible(sealed || isBandpass(cur));
@@ -3053,6 +3363,7 @@ void EnclosureWidget::onParamChanged()
 {
     if (m_updating) return;
     if (m_activeIdx < 0 || m_activeIdx >= m_models.size()) return;
+    refreshLineShapeRows();   // mounting/shape-dependent TL rows follow every change
 
     auto &model = m_models[m_activeIdx];
     model.fs      = m_inFs->value();
@@ -3096,6 +3407,27 @@ void EnclosureWidget::onParamChanged()
     if (m_inPortWallThick)  model.portWallThick_mm        = m_inPortWallThick->value();
     if (m_inPortInsert)     model.portInsertDepth_mm      = m_inPortInsert->value();
     if (m_inPortBraceSurf)  model.portExtraSurfArea_cm2   = m_inPortBraceSurf->value();
+    if (m_lineLength)    model.lineLength_cm        = m_lineLength->value() * 100.0;  // m → cm
+    if (m_lineShape)     model.lineShape            = m_lineShape->currentIndex();
+    if (m_lineDiameter)  model.lineDiameter_mm      = m_lineDiameter->value();
+    if (m_lineW)         model.lineWidth_mm         = m_lineW->value();
+    if (m_lineH)         model.lineHeight_mm        = m_lineH->value();
+    if (m_lineMouth)     model.lineMouthDiameter_mm = m_lineMouth->value();
+    if (m_lineMouthW)    model.lineMouthWidth_mm    = m_lineMouthW->value();
+    if (m_lineMouthH)    model.lineMouthHeight_mm   = m_lineMouthH->value();
+    if (m_lineStuffing)  model.lineStuffing_kgm3    = m_lineStuffing->value();
+    if (m_lineOffset)    model.lineDriverOffset_pct = m_lineOffset->value();
+    if (m_lineOffset2)   model.lineDriver2Offset_pct = m_lineOffset2->value();
+    if (isTL(model) && model.mounting == BoxModel::Mounting::Isobaric && m_lineEndDual) {
+        // Radio trio governs the far end for an isobaric TL.
+        model.lineDualDriver = m_lineEndDual->isChecked() ? 1 : 0;
+        model.lineClosedEnd  = (m_lineEndClosed->isChecked()
+                                || m_lineEndDual->isChecked()) ? 1 : 0;
+    } else {
+        model.lineDualDriver = 0;
+        if (m_lineClosedChk) model.lineClosedEnd = m_lineClosedChk->isChecked() ? 1 : 0;
+    }
+    if (m_lineFlipChk)   model.lineDualFlip = m_lineFlipChk->isChecked() ? 1 : 0;
     if (m_inAddedMass)      model.addedMass_g             = m_inAddedMass->value();
     if (m_hpfOrder)         model.hpfOrder                = m_hpfOrder->currentIndex() * 2;
     if (m_hpfFreq)          model.hpfFreq                 = m_hpfFreq->value();
@@ -3191,26 +3523,71 @@ void EnclosureWidget::loadModelIntoFields(int index)
     // Enclosure type + ported inputs
     if (m_encType) {
         m_encType->blockSignals(true);
-        // Combo order: Sealed(0), Vented(1), BP4(2), BP6(3), IB(4)
-        // EncType enum: Sealed=0, Vented=1, IB=2, Bandpass4=3, Bandpass6=4
-        static const int kTypeToCombo[] = { 0, 1, 4, 2, 3 };
-        m_encType->setCurrentIndex(kTypeToCombo[std::clamp(static_cast<int>(model.encType), 0, 4)]);
+        // Combo order: Sealed(0), Vented(1), BP4(2), BP6(3), IB(4), TL(5)
+        // EncType enum: Sealed=0, Vented=1, IB=2, Bandpass4=3, Bandpass6=4, TL=5
+        static const int kTypeToCombo[] = { 0, 1, 4, 2, 3, 5 };
+        m_encType->setCurrentIndex(kTypeToCombo[std::clamp(static_cast<int>(model.encType), 0, 5)]);
         m_encType->blockSignals(false);
+    }
+    if (m_lineLength)    m_lineLength  ->setValue(model.lineLength_cm / 100.0);  // cm → m
+    if (m_lineShape) {
+        m_lineShape->blockSignals(true);
+        m_lineShape->setCurrentIndex(model.lineShape == 1 ? 1 : 0);
+        m_lineShape->blockSignals(false);
+    }
+    if (m_lineDiameter)  m_lineDiameter->setValue(model.lineDiameter_mm);
+    if (m_lineW)         m_lineW       ->setValue(model.lineWidth_mm);
+    if (m_lineH)         m_lineH       ->setValue(model.lineHeight_mm);
+    if (m_lineMouth)     m_lineMouth   ->setValue(model.lineMouthDiameter_mm);
+    if (m_lineMouthW)    m_lineMouthW  ->setValue(model.lineMouthWidth_mm);
+    if (m_lineMouthH)    m_lineMouthH  ->setValue(model.lineMouthHeight_mm);
+    if (m_lineStuffing)  m_lineStuffing->setValue(model.lineStuffing_kgm3);
+    if (m_lineOffset)    m_lineOffset  ->setValue(model.lineDriverOffset_pct);
+    if (m_lineClosedChk) {
+        m_lineClosedChk->blockSignals(true);
+        m_lineClosedChk->setChecked(model.lineClosedEnd != 0);
+        m_lineClosedChk->blockSignals(false);
+    }
+    if (m_lineEndOpen && m_lineEndClosed && m_lineEndDual) {
+        for (auto *rb : {m_lineEndOpen, m_lineEndClosed, m_lineEndDual})
+            rb->blockSignals(true);
+        (model.lineDualDriver          ? m_lineEndDual
+         : model.lineClosedEnd         ? m_lineEndClosed
+                                       : m_lineEndOpen)->setChecked(true);
+        for (auto *rb : {m_lineEndOpen, m_lineEndClosed, m_lineEndDual})
+            rb->blockSignals(false);
+    }
+    if (m_lineOffset2)   m_lineOffset2 ->setValue(model.lineDriver2Offset_pct);
+    if (m_lineFlipChk) {
+        m_lineFlipChk->blockSignals(true);
+        m_lineFlipChk->setChecked(model.lineDualFlip != 0);
+        m_lineFlipChk->blockSignals(false);
     }
     {
         const bool ib     = isIB(model);
+        const bool tl     = isTL(model);
         const bool bp     = isBandpass(model);
         const bool bp4    = isBP4(model);
         const bool bp6    = isBP6(model);
         const bool vented = isVented(model);
         const bool ported = isPorted(model);
         if (m_volLabel) {
-            m_volLabel->setVisible(!ib);
+            m_volLabel->setVisible(!ib && !tl);
             if (bp4)      m_volLabel->setText("REAR (sealed)");
             else if (bp6) m_volLabel->setText("REAR");
             else          m_volLabel->setText("BOX VOL");
         }
-        if (m_volume)   m_volume  ->setVisible(!ib);
+        if (m_volume)   m_volume  ->setVisible(!ib && !tl);
+        if (m_lineLenLabel)   m_lineLenLabel  ->setVisible(tl);
+        if (m_lineLength)     m_lineLength    ->setVisible(tl);
+        if (m_lineMouthLabel) m_lineMouthLabel->setVisible(tl);
+        if (m_lineMouth)      m_lineMouth     ->setVisible(tl);
+        if (m_lineStuffLabel)  m_lineStuffLabel ->setVisible(tl);
+        if (m_lineStuffing)    m_lineStuffing   ->setVisible(tl);
+        if (m_lineOffsetLabel) m_lineOffsetLabel->setVisible(tl);
+        if (m_lineOffset)      m_lineOffset     ->setVisible(tl);
+        if (m_lineClosedChk)   m_lineClosedChk  ->setVisible(tl);
+        refreshLineShapeRows();
         if (m_volFrontLabel) {
             m_volFrontLabel->setVisible(bp);
             m_volFrontLabel->setText(bp6 ? "FRONT VOL" : "FRONT VOL (ported)");
@@ -3373,10 +3750,30 @@ void EnclosureWidget::loadModelIntoFields(int index)
         if (!isPorted(model) && m_plotTabs->currentIndex() == 4)
             m_plotTabs->setCurrentIndex(0);
     }
-    if (m_resLblFc)  m_resLblFc ->setText(isBandpass(model) ? "fb_f:" : (isPorted(model) ? "fb:" : "Fc:"));
+    if (m_resLblFc)  m_resLblFc ->setText(isBandpass(model) ? "fb_f:"
+                                          : isTL(model) ? "f¼:"
+                                          : (isPorted(model) ? "fb:" : "Fc:"));
     if (m_resLblQtc) { m_resLblQtc->setText(isBandpass(model) ? "Ripple:" : (isPorted(model) ? "–:" : "Qtc:"));
                        m_resLblQtc->setVisible(isSealed(model) || isBandpass(model)); }
     if (m_resQtc)    m_resQtc->setVisible(isSealed(model) || isBandpass(model));
+    {
+        const bool tl = isTL(model);
+        if (m_resLblAlpha) {
+            m_resLblAlpha->setText(tl ? "Area:" : "α:");
+            m_resLblAlpha->setToolTip(tl
+                ? "Internal cross-section area of the line bore."
+                : "Compliance ratio α = Vas / Vb — air-spring stiffness relative "
+                  "to the driver suspension.");
+        }
+        if (m_resAlphaUnit) m_resAlphaUnit->setText(tl ? "cm²" : "");
+        for (QWidget *w : {static_cast<QWidget*>(m_resLblEq),
+                           static_cast<QWidget*>(m_resEq),
+                           static_cast<QWidget*>(m_resEqUnit),
+                           static_cast<QWidget*>(m_resLblWalls),
+                           static_cast<QWidget*>(m_resWalls),
+                           static_cast<QWidget*>(m_resWallsUnit)})
+            if (w) w->setVisible(tl);
+    }
     updatePortLength();
 
     auto fmt = [](double v, int d){ return QString::number(v,'f',d); };
@@ -3411,13 +3808,19 @@ void EnclosureWidget::loadModelIntoFields(int index)
         m_resEta  ->setText("–");
         m_resSpl  ->setText(model.peakSpl > 0 ? fmt(model.peakSpl, 2) : "–");
     } else {
-        m_resAlpha->setText(isIB(model) ? "–" : (model.alpha > 0 ? fmt(model.alpha, 3) : "–"));
+        m_resAlpha->setText(isTL(model)
+                            ? fmt(lineArea_m2(model) * 1e4, 1)
+                            : isIB(model) ? "–" : (model.alpha > 0 ? fmt(model.alpha, 3) : "–"));
         m_resFc   ->setText(model.Fc > 0 ? fmt(model.Fc, 2) : "–");
         m_resQtc  ->setText(isVented(model) ? "–"
                             : (model.Qtc > 0 ? fmt(model.Qtc, 3) + qtcQualitySuffix(model.Qtc) : "–"));
         m_resF3   ->setText(model.f3 > 0 ? fmt(model.f3, 2) : "–");
         m_resEta  ->setText(model.eta > 0 ? fmt(model.eta * 100.0, 3) : "–");
         m_resSpl  ->setText(model.spl > 0 ? fmt(model.spl, 2) : "–");
+    }
+    if (isTL(model)) {
+        if (m_resEq)    m_resEq   ->setText(fmt(lineThroatDiameter_m(model) * 1000.0, 0));
+        if (m_resWalls) m_resWalls->setText(fmt(lineWallArea_m2(model), 2));
     }
 
     m_updating = false;
@@ -3521,6 +3924,36 @@ void EnclosureWidget::clearFields()
 
 // ── Auto-naming ──────────────────────────────────────────────────
 
+// −3 dB bass corner of a transmission-line model, relative to the driver's
+// piston band (cone @ 1 kHz — the same anchor the SPL plot normalizes to).
+// Finds the lowest frequency where the total output first climbs to within
+// 3 dB and stays a rising crossing; comb notches higher up are ignored.
+static double lineF3(const BoxModel &m)
+{
+    if (!pp::hasLineData(m)) return 0.0;
+    const double ref = pp::lineSplRef(m);
+    if (ref <= 0.0) return 0.0;
+    const double target = ref * std::pow(10.0, -3.0 / 20.0);
+
+    constexpr int    N   = 400;
+    constexpr double fLo = 10.0, fHi = 400.0;
+    double fPrev = fLo, sPrev = pp::lineSplRaw(m, fLo);
+    for (int i = 1; i <= N; ++i) {
+        const double f = fLo * std::pow(fHi / fLo, double(i) / N);
+        const double s = pp::lineSplRaw(m, f);
+        if (sPrev < target && s >= target) {
+            double lo = fPrev, hi = f;               // bisect the crossing
+            for (int k = 0; k < 30; ++k) {
+                const double mid = std::sqrt(lo * hi);
+                (pp::lineSplRaw(m, mid) < target ? lo : hi) = mid;
+            }
+            return std::sqrt(lo * hi);
+        }
+        fPrev = f; sPrev = s;
+    }
+    return 0.0;
+}
+
 void EnclosureWidget::refreshAutoName(int index)
 {
     if (index < 0 || index >= m_models.size()) return;
@@ -3543,6 +3976,14 @@ void EnclosureWidget::refreshAutoName(int index)
     // Volume
     QString volPart;
     if (isIB(m))             volPart = "IB";
+    else if (isTL(m))        volPart = (m.lineShape == 1)
+                                          ? QString("%1m %2×%3")
+                                                .arg(m.lineLength_cm / 100.0, 0, 'f', 2)
+                                                .arg(m.lineWidth_mm,  0, 'f', 0)
+                                                .arg(m.lineHeight_mm, 0, 'f', 0)
+                                          : QString("%1m Ø%2")
+                                                .arg(m.lineLength_cm / 100.0, 0, 'f', 2)
+                                                .arg(m.lineDiameter_mm, 0, 'f', 0);
     else if (isBandpass(m))  volPart = QString("%1+%2 L")
                                           .arg(m.volumeL,       0, 'f', 0)
                                           .arg(m.volumeFront_L, 0, 'f', 0);
@@ -3551,6 +3992,8 @@ void EnclosureWidget::refreshAutoName(int index)
     // Type
     QString typePart;
     if      (isIB(m))     typePart = "IB";
+    else if (isTL(m))     typePart = m.lineDualDriver ? "TL dual"
+                                     : m.lineClosedEnd ? "TL closed" : "TL";
     else if (isBP4(m))    typePart = "BP4";
     else if (isBP6(m))    typePart = "BP6";
     else if (isVented(m)) typePart = "vented";
@@ -3613,6 +4056,21 @@ void EnclosureWidget::recalculate(int index)
             m.passbandRippleDb = bm.ripple;
             m.f3               = bm.f3Low;  // legacy field
             m.alpha = 0.0;                  // not meaningful for BP
+        } else if (isTL(me)) {
+            // ── Transmission line (open pipe) ─────────────────────────
+            m.alpha = 0.0;    // no lumped compliance ratio for a waveguide
+            m.Qtc   = 0.0;
+            if (me.lineDualDriver) {
+                // Drivers at each end: withMounting() skips the composite
+                // transform for this mode, so η/SPL above are ONE driver's.
+                // Two cones radiate — the pair's reference efficiency is
+                // twice that (+3 dB at equal total power), which is the level
+                // pp::lineSplRef() anchors the curves to.
+                m.eta *= 2.0;
+                m.spl  = SPL_REF_DB + 10.0 * std::log10(std::max(m.eta, 1e-30));
+            }
+            m.Fc    = me.lineClosedEnd ? 0.0 : pp::lineQuarterWave(me);
+            m.f3    = lineF3(me);
         } else if (isSealed(me)) {
             // ── Sealed box ───────────────────────────────────────────
             const double k = std::sqrt(m.alpha + 1.0);
@@ -3632,7 +4090,12 @@ void EnclosureWidget::recalculate(int index)
     // Update result labels if this is the active model
     if (index == m_activeIdx) {
         auto fmt = [](double v, int d){ return QString::number(v,'f',d); };
-        m_resAlpha->setText(isIB(m) ? "–" : fmt(m.alpha, 3));
+        m_resAlpha->setText(isTL(m) ? fmt(lineArea_m2(m) * 1e4, 1)
+                                    : isIB(m) ? "–" : fmt(m.alpha, 3));
+        if (isTL(m)) {
+            if (m_resEq)    m_resEq   ->setText(fmt(lineThroatDiameter_m(m) * 1000.0, 0));
+            if (m_resWalls) m_resWalls->setText(fmt(lineWallArea_m2(m), 2));
+        }
         m_resFc   ->setText(m.Fc > 0 ? fmt(m.Fc, 2) : "–");
         m_resQtc  ->setText(isVented(m) ? "–"
                             : (m.Qtc > 0 ? fmt(m.Qtc, 3) + qtcQualitySuffix(m.Qtc) : "–"));

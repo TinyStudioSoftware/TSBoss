@@ -2,6 +2,7 @@
 #include "modeleval.h"
 #include "portphysics.h"
 #include "bandpassphysics.h"
+#include "linephysics.h"
 #include <QFont>
 #include <QFontMetrics>
 #include <QMouseEvent>
@@ -84,6 +85,21 @@ void ResponsePlot::paintEvent(QPaintEvent *)
                 if (std::isfinite(db) && db > -100.0) { yMax = std::max(yMax, db); yMin = std::min(yMin, db); }
             }
             anyValid = true;
+        } else if (isTL(m)) {
+            if (!hasLineData(m) || m.spl <= 0) continue;
+            // Anchor on the cone's piston band — the total combs at high f,
+            // so referencing it at a single frequency would shift the curve
+            // by whatever ripple lands there.
+            const double ref = lineSplRef(m);
+            if (ref <= 0) continue;
+            for (int i = 0; i <= SPL_SCAN; ++i) {
+                const double f   = std::pow(10.0, lfMin + (lfMax - lfMin)*i/double(SPL_SCAN));
+                const double raw = lineSplRaw(m, f);
+                if (raw <= 0) continue;
+                const double db  = m.spl + pwrOffset + hpfDb(m, f) + 20.0*std::log10(raw / ref);
+                if (std::isfinite(db) && db > -100.0) { yMax = std::max(yMax, db); yMin = std::min(yMin, db); }
+            }
+            anyValid = true;
         } else {
             if (m.Fc <= 0 || m.Qtc <= 0 || m.spl <= 0) continue;
             for (int i = 0; i <= SPL_SCAN; ++i) {
@@ -99,15 +115,28 @@ void ResponsePlot::paintEvent(QPaintEvent *)
             anyValid = true;
         }
     }
-    if (!anyValid) { yMax = 100.0; yMin = 70.0; }
+    if (!anyValid) { yMax = 100.0; yMin = 70.0; m_autoYMin.reset(); m_autoYMax.reset(); }
 
     if (m_yMin.has_value() && m_yMax.has_value()) {
         yMin = *m_yMin; yMax = *m_yMax;
     } else {
-        // Add headroom and snap to 5 dB grid
-        yMax = std::ceil((yMax + 3.0) / 5.0) * 5.0;
-        yMin = std::floor((yMin - 3.0) / 5.0) * 5.0;
-        if (yMax - yMin < 10.0) yMax = yMin + 10.0;
+        // Interference extremes (TL comb peaks and nulls, port anti-resonances)
+        // shift with every parameter tweak; a scale that tracks them exactly
+        // bounces constantly while tuning. Stabilise it three ways:
+        //  - cap the visible span so nulls can't drag the floor down,
+        //  - generous 10 dB top headroom on a 5 dB grid (floor on 10 dB grid),
+        //  - hysteresis: keep the previous bounds unless data would clip them
+        //    or has retreated by more than 5 dB.
+        yMin = std::max(yMin, yMax - 55.0);
+        double wantMax = std::ceil((yMax + 10.0) / 5.0) * 5.0;
+        double wantMin = std::floor((yMin -  5.0) / 10.0) * 10.0;
+        if (m_autoYMax.has_value() && m_autoYMin.has_value()) {
+            if (yMax <= *m_autoYMax && wantMax >= *m_autoYMax - 5.0) wantMax = *m_autoYMax;
+            if (yMin >= *m_autoYMin && wantMin <= *m_autoYMin + 5.0) wantMin = *m_autoYMin;
+        }
+        if (wantMax - wantMin < 10.0) wantMax = wantMin + 10.0;
+        m_autoYMax = wantMax; m_autoYMin = wantMin;
+        yMax = wantMax; yMin = wantMin;
     }
 
     auto xPx = [&](double f) {
@@ -264,6 +293,46 @@ void ResponsePlot::paintEvent(QPaintEvent *)
                 p.setPen(QPen(cr, active ? 1.8 : 1.2, Qt::DashLine));
                 p.setBrush(Qt::NoBrush); p.drawPath(rpPath);
             }
+        } else if (isTL(m)) {
+            if (!hasLineData(m) || m.spl <= 0) return;
+            const double ref = lineSplRef(m);
+            if (ref <= 0) return;
+            auto buildLinePath = [&](auto rawFn) -> QPainterPath {
+                QPainterPath path; bool first = true;
+                for (int i = 0; i <= N; ++i) {
+                    const double lf  = lfMin + (lfMax-lfMin)*i/double(N);
+                    const double f   = std::pow(10.0, lf);
+                    const double raw = rawFn(m, f);
+                    if (raw <= 0) continue;
+                    const double db  = m.spl + pwrOffset + hpfDb(m, f) + 20.0*std::log10(raw / ref);
+                    if (db < -100.0) { first = true; continue; }   // break path at comb nulls
+                    const QPointF pt(xPx(f), yPx(db));
+                    if (first) { path.moveTo(pt); first = false; }
+                    else       { path.lineTo(pt); }
+                }
+                return path;
+            };
+            // Total — solid
+            {
+                QPainterPath path = buildLinePath([](const BoxModel &mm, double ff){ return lineSplRaw(mm, ff); });
+                QColor c = m.color; if (!active) c.setAlpha(100);
+                p.setPen(QPen(c, active ? 3.0 : 1.8, Qt::SolidLine));
+                p.setBrush(Qt::NoBrush); p.drawPath(path);
+            }
+            // Cone contribution — dashed
+            {
+                QPainterPath path = buildLinePath([](const BoxModel &mm, double ff){ return lineConeSplRaw(mm, ff); });
+                QColor c = m.color; c.setAlpha(active ? 160 : 70);
+                p.setPen(QPen(c, active ? 1.8 : 1.2, Qt::DashLine));
+                p.setBrush(Qt::NoBrush); p.drawPath(path);
+            }
+            // Open-end (exit) contribution — dotted
+            {
+                QPainterPath path = buildLinePath([](const BoxModel &mm, double ff){ return lineExitSplRaw(mm, ff); });
+                QColor c = m.color; c.setAlpha(active ? 160 : 70);
+                p.setPen(QPen(c, active ? 1.8 : 1.2, Qt::DotLine));
+                p.setBrush(Qt::NoBrush); p.drawPath(path);
+            }
         } else {
             if (m.Fc <= 0 || m.Qtc <= 0) return;
             QPainterPath curve;
@@ -306,8 +375,10 @@ void ResponsePlot::paintEvent(QPaintEvent *)
             const auto &m = m_models[i];
             const bool bp = isBandpass(m);
             const bool vt = isVented(m);
+            const bool tl = isTL(m);
             if (vt ? (!hasPortedData(m) || m.spl <= 0)
                 : bp ? ((isBP6(m) ? !hasBP6Data(m) : !hasBP4Data(m)) || m.peakSpl <= 0)
+                : tl ? (!hasLineData(m) || m.spl <= 0)
                 : (m.Fc <= 0 || m.Qtc <= 0)) continue;
             const bool active = (i == m_activeIdx);
             leg.append({m.color, m.name, Qt::SolidLine, active, false});
@@ -317,6 +388,10 @@ void ResponsePlot::paintEvent(QPaintEvent *)
             } else if (isBP6(m)) {
                 leg.append({m.color, "Front port", Qt::DotLine,  active, true});
                 leg.append({m.color, "Rear port",  Qt::DashLine, active, true});
+            } else if (tl) {
+                const bool dual = m.lineDualDriver != 0;
+                leg.append({m.color, dual ? "Driver 1" : "Cone",     Qt::DashLine, active, true});
+                leg.append({m.color, dual ? "Driver 2" : "Open end", Qt::DotLine,  active, true});
             }
         }
         if (m_cabin && !leg.isEmpty())
@@ -337,6 +412,8 @@ void ResponsePlot::paintEvent(QPaintEvent *)
         const double markerFreq = isVented(am) ? am.fb : am.Fc;
         const QString markerLabel = isVented(am)
             ? QString("fb = %1 Hz").arg(am.fb,0,'f',1)
+            : isTL(am)
+            ? QString("f¼ = %1 Hz").arg(am.Fc,0,'f',1)
             : QString("Fc = %1 Hz").arg(am.Fc,0,'f',1);
         if (markerFreq > F_MIN && markerFreq < F_MAX) {
             const double x = xPx(markerFreq);
@@ -434,6 +511,30 @@ void ResponsePlot::paintEvent(QPaintEvent *)
                                     "  port",
                                     yPx(dbPort), QString("%1 dB").arg(dbPort, 0, 'f', 1)});
                 }
+            } else if (isTL(m)) {
+                if (!hasLineData(m) || m.spl <= 0) continue;
+                const double ref = lineSplRef(m);
+                if (ref <= 0) continue;
+                const double rawT = lineSplRaw(m, cf);
+                if (rawT > 0) {
+                    const double dbT = m.spl + pwrOffset + hpfDb(m, cf) + 20.0*std::log10(rawT / ref);
+                    entries.append({m.color, active, m.name + " (total)",
+                                    yPx(dbT), QString("%1 dB").arg(dbT, 0, 'f', 1)});
+                }
+                QColor cc = m.color; cc.setAlpha(active ? 200 : 120);
+                const bool dual = m.lineDualDriver != 0;
+                const double rawC = lineConeSplRaw(m, cf);
+                if (rawC > 0) {
+                    const double dbC = m.spl + pwrOffset + hpfDb(m, cf) + 20.0*std::log10(rawC / ref);
+                    entries.append({cc, false, dual ? "  driver 1" : "  cone",
+                                    yPx(dbC), QString("%1 dB").arg(dbC, 0, 'f', 1)});
+                }
+                const double rawE = lineExitSplRaw(m, cf);
+                if (rawE > 0) {
+                    const double dbE = m.spl + pwrOffset + hpfDb(m, cf) + 20.0*std::log10(rawE / ref);
+                    entries.append({cc, false, dual ? "  driver 2" : "  open end",
+                                    yPx(dbE), QString("%1 dB").arg(dbE, 0, 'f', 1)});
+                }
             } else {
                 if (m.Fc <= 0 || m.Qtc <= 0 || m.spl <= 0) continue;
                 const double x   = cf / m.Fc;
@@ -486,6 +587,14 @@ void GroupDelayPlot::paintEvent(QPaintEvent *)
                 for (int i = 0; i <= GD_SCAN; ++i) {
                     const double f  = std::pow(10.0, lfLo + (lfHi-lfLo)*i/double(GD_SCAN));
                     const double gd = bandpassGroupDelay(m, f, 0.0 /* linear limit */) + hpfGroupDelayMs(m, f);
+                    if (std::isfinite(gd) && gd > 0) yMax = std::max(yMax, gd);
+                }
+                anyValid = true;
+            } else if (isTL(m)) {
+                if (!hasLineData(m)) continue;
+                for (int i = 0; i <= GD_SCAN; ++i) {
+                    const double f  = std::pow(10.0, lfLo + (lfHi-lfLo)*i/double(GD_SCAN));
+                    const double gd = lineGroupDelay(m, f) + hpfGroupDelayMs(m, f);
                     if (std::isfinite(gd) && gd > 0) yMax = std::max(yMax, gd);
                 }
                 anyValid = true;
@@ -576,6 +685,16 @@ void GroupDelayPlot::paintEvent(QPaintEvent *)
                 const double lf = lfMin + (lfMax-lfMin)*i/500.0;
                 const double f  = std::pow(10.0, lf);
                 const double gd = bandpassGroupDelay(m, f, 0.0 /* linear limit */) + hpfGroupDelayMs(m, f);
+                if (gd < 0 || gd > yMax*2) continue;
+                const QPointF pt(xPx(f), yPx(gd));
+                if (first) { curve.moveTo(pt); first = false; } else curve.lineTo(pt);
+            }
+        } else if (isTL(m)) {
+            if (!hasLineData(m)) return;
+            for (int i = 0; i <= 500; ++i) {
+                const double lf = lfMin + (lfMax-lfMin)*i/500.0;
+                const double f  = std::pow(10.0, lf);
+                const double gd = lineGroupDelay(m, f) + hpfGroupDelayMs(m, f);
                 if (gd < 0 || gd > yMax*2) continue;
                 const QPointF pt(xPx(f), yPx(gd));
                 if (first) { curve.moveTo(pt); first = false; } else curve.lineTo(pt);
@@ -672,20 +791,11 @@ void VoltagePlot::paintEvent(QPaintEvent *)
     const double lfMin = std::log10(F_MIN);
     const double lfMax = std::log10(F_MAX);
 
-    // In Separate mode each driver runs on its own amp, so the voltage curve
-    // represents what a single amp delivers — divide effective power by N.
-    auto perAmpPower = [this](const BoxModel &m) {
-        const double mp = modelPower(m);
-        return (m.wiringMode == BoxModel::WiringMode::Separate)
-            ? mp / std::max(1, m.numDrivers) : mp;
-    };
-    // Current delivered by one amp = V / Z_amp. For series/parallel this is
-    // the single amp's draw; for separate it's the current per amp channel.
-    auto ampCurrent = [&](const BoxModel &m, double f) {
-        const double mp = perAmpPower(m);
-        const double Z = systemImpedance(m, f, mp);
-        return Z > 0 ? std::sqrt(mp / Z) : 0.0;
-    };
+    // The curves show what ONE amp delivers. In Separate mode each driver runs
+    // on its own amp, so that is 1/N of the total power; the impedance is
+    // still evaluated at the TOTAL power, which is what sets the solve's
+    // operating point (port compression).
+    auto ampShare = [](const BoxModel &m) { return 1.0 / ampChannels(m); };
 
     // Y ranges: scan all models for V (left axis), I (inner right axis)
     // and |Z| (outer right axis).
@@ -696,12 +806,13 @@ void VoltagePlot::paintEvent(QPaintEvent *)
     for (const auto &m : m_models) {
         if (!hasSystemZData(m)) continue;
         anyValid = true;
-        const double mp = perAmpPower(m);
+        const double mp = modelPower(m);
         for (int i = 0; i <= 60; ++i) {
             const double lf = lfMin + (lfMax-lfMin)*i/60.0;
             const double f  = std::pow(10.0, lf);
-            const double mpf = mp * hpfPowerScale(m, f);
-            const double Z  = systemImpedance(m, f, mpf);
+            const double mtf = mp * hpfPowerScale(m, f);          // total
+            const double Z  = systemImpedance(m, f, mtf);
+            const double mpf = mtf * ampShare(m);                 // one amp
             const double V  = std::sqrt(mpf * Z);
             const double I  = Z > 0 ? std::sqrt(mpf / Z) : 0.0;
             yMax = std::max(yMax, V);
@@ -828,15 +939,16 @@ void VoltagePlot::paintEvent(QPaintEvent *)
 
     auto drawCurve = [&](const BoxModel &m, bool active) {
         if (!hasSystemZData(m)) return;
-        const double mp = perAmpPower(m);
+        const double mp = modelPower(m);
         QPainterPath vPath, iPath, zPath;
         bool vFirst = true, iFirst = true, zFirst = true;
         for (int i = 0; i <= 500; ++i) {
             const double lf = lfMin + (lfMax-lfMin)*i/500.0;
             const double f  = std::pow(10.0, lf);
-            const double mpf = mp * hpfPowerScale(m, f);
-            const double Z  = systemImpedance(m, f, mpf);
+            const double mtf = mp * hpfPowerScale(m, f);          // total
+            const double Z  = systemImpedance(m, f, mtf);
             if (Z <= 0) continue;
+            const double mpf = mtf * ampShare(m);                 // one amp
             const double V  = std::sqrt(mpf * Z);
             const double I  = std::sqrt(mpf / Z);
             if (V <= yMax * 1.5) {
@@ -896,10 +1008,10 @@ void VoltagePlot::paintEvent(QPaintEvent *)
         for (int i = 0; i < m_models.size(); ++i) {
             const auto &m = m_models[i];
             if (!hasSystemZData(m)) continue;
-            const double mp = perAmpPower(m);
-            const double mpf = mp * hpfPowerScale(m, m_cursorFreq);
-            const double Z = systemImpedance(m, m_cursorFreq, mpf);
+            const double mtf = modelPower(m) * hpfPowerScale(m, m_cursorFreq);   // total
+            const double Z = systemImpedance(m, m_cursorFreq, mtf);
             if (Z <= 0) continue;
+            const double mpf = mtf * ampShare(m);                                // one amp
             const double V = std::sqrt(mpf * Z);
             const double I = std::sqrt(mpf / Z);
             const QString zStr = Z < 10.0 ? QString::number(Z, 'f', 1)

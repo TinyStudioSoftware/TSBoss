@@ -90,6 +90,7 @@ private:
     void    updatePortGroup();
     void    updatePortLength();
     void    rebuildPortArrangement(bool bp6);  ///< re-home Port-tab blocks per enclosure type
+    void    refreshLineShapeRows();            ///< TL round/rect field visibility + area readout
     QColor  nextColor() const;
     /// Build a default filename stem from the loaded models:
     /// "Nx_Brand1-Brand2" with hyphens in brand names escaped to underscores.
@@ -212,6 +213,38 @@ private:
     QLabel            *m_chambersQLLabel = nullptr;
     QDoubleSpinBox    *m_chambersQL      = nullptr;
 
+    // Transmission-line controls (Chambers tab, visible only for TL)
+    QLabel            *m_lineLenLabel  = nullptr;
+    QDoubleSpinBox    *m_lineLength    = nullptr;
+    QLabel            *m_lineShapeLbl  = nullptr;
+    QComboBox         *m_lineShape     = nullptr;
+    QLabel            *m_lineDiaLabel   = nullptr;
+    QDoubleSpinBox    *m_lineDiameter   = nullptr;
+    QLabel            *m_lineWLabel     = nullptr;
+    QDoubleSpinBox    *m_lineW          = nullptr;
+    QLabel            *m_lineHLabel     = nullptr;
+    QDoubleSpinBox    *m_lineH          = nullptr;
+    QLabel            *m_lineMouthLabel = nullptr;
+    QDoubleSpinBox    *m_lineMouth      = nullptr;
+    QLabel            *m_lineMouthWLabel = nullptr;
+    QDoubleSpinBox    *m_lineMouthW      = nullptr;
+    QLabel            *m_lineMouthHLabel = nullptr;
+    QDoubleSpinBox    *m_lineMouthH      = nullptr;
+    QLabel            *m_lineOffsetInfo  = nullptr;
+    QLabel            *m_lineStuffLabel  = nullptr;
+    QDoubleSpinBox    *m_lineStuffing    = nullptr;
+    QLabel            *m_lineOffsetLabel = nullptr;
+    QDoubleSpinBox    *m_lineOffset      = nullptr;
+    QLabel            *m_lineOff2Label   = nullptr;
+    QDoubleSpinBox    *m_lineOffset2     = nullptr;
+    QCheckBox         *m_lineClosedChk   = nullptr;
+    // Isobaric-TL far-end mode (radio trio replaces the checkbox)
+    QWidget           *m_lineEndRow    = nullptr;
+    QRadioButton      *m_lineEndOpen   = nullptr;
+    QRadioButton      *m_lineEndClosed = nullptr;
+    QRadioButton      *m_lineEndDual   = nullptr;
+    QCheckBox         *m_lineFlipChk   = nullptr;  ///< reverse driver 2 polarity (dual)
+
     // Front port section (Port tab, BP6) — fb/QL mirrors Chambers tab m_inFbFront/m_inQLFront
     QDoubleSpinBox    *m_inFbFrontPort   = nullptr;
     QDoubleSpinBox    *m_inQLFrontPort   = nullptr;
@@ -229,6 +262,10 @@ private:
     QLabel *m_resSpl    = nullptr;
     QLabel *m_resLblFc  = nullptr;  ///< "Fc:" label (becomes "fb:" for vented)
     QLabel *m_resLblQtc = nullptr;  ///< "Qtc:" label (hidden for vented)
+    QLabel *m_resLblAlpha = nullptr; ///< "α:" label (becomes "Area:" for TL)
+    QLabel *m_resAlphaUnit = nullptr;
+    QLabel *m_resEq    = nullptr, *m_resLblEq    = nullptr, *m_resEqUnit    = nullptr;
+    QLabel *m_resWalls = nullptr, *m_resLblWalls = nullptr, *m_resWallsUnit = nullptr;
     QLabel *m_statusLbl = nullptr;
     QLabel *m_paramWarnLbl = nullptr;  ///< driver-parameter sanity warnings (left panel)
     QPushButton *m_btnExportPdf = nullptr;

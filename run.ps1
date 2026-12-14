@@ -5,15 +5,22 @@
 
 $ErrorActionPreference = 'Stop'
 
-$BuildDir = 'E:\Projects\TSBoss\build-win'
+# Paths are relative to this script, so the repo can live on any drive.
+$Root     = $PSScriptRoot
+$BuildDir = Join-Path $Root 'build-win'
 $Exe      = Join-Path $BuildDir 'TSBoss.exe'
 $QtBin    = 'C:\Qt\6.8.3\mingw_64\bin'
+
+# CMake, Ninja and MinGW live under C:\Qt\Tools (not on the system PATH), so
+# put them on PATH for this script only.
+$ToolBins = @('C:\Qt\Tools\CMake_64\bin', 'C:\Qt\Tools\Ninja', 'C:\Qt\Tools\mingw1310_64\bin')
+$env:PATH = (@($ToolBins | Where-Object { Test-Path $_ }) + $env:PATH) -join ';'
 
 # 0. Sanity: is the build configured? (fresh clone won't have a cache yet)
 if (-not (Test-Path (Join-Path $BuildDir 'CMakeCache.txt'))) {
     Write-Host "No build configured at $BuildDir." -ForegroundColor Red
     Write-Host "Run the one-time configure step first:" -ForegroundColor Yellow
-    Write-Host '  cmake -S E:/Projects/TSBoss -B E:/Projects/TSBoss/build-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 -DCMAKE_CXX_COMPILER=C:/Qt/Tools/mingw1310_64/bin/g++.exe -DCMAKE_MAKE_PROGRAM=C:/Windows/ninja.exe'
+    Write-Host "  & 'C:\Qt\Tools\CMake_64\bin\cmake.exe' -S '$Root' -B '$BuildDir' -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 -DCMAKE_CXX_COMPILER=C:/Qt/Tools/mingw1310_64/bin/g++.exe -DCMAKE_MAKE_PROGRAM=C:/Qt/Tools/Ninja/ninja.exe"
     exit 1
 }
 

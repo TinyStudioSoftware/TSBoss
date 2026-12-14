@@ -138,6 +138,22 @@ int main()
               "thermal: 2 pairs x 2 coils x 200 W = 800 W");
     }
 
+    // ── Dual-driver transmission line: explicit pair, not a composite ─
+    {
+        BoxModel tl = makeDriver();
+        tl.encType = BoxModel::EncType::TransmissionLine;
+        tl.mounting = BoxModel::Mounting::Isobaric;
+        tl.lineDualDriver = 1; tl.lineClosedEnd = 1;
+        const BoxModel p = mounting::withMounting(tl);
+        check(p.mounting == BoxModel::Mounting::Normal,
+              "dual line: mounting flag cleared");
+        check(p.mms_g == tl.mms_g && p.BL == tl.BL && p.Re == tl.Re
+              && p.Vas_L == tl.Vas_L,
+              "dual line: driver params untouched (pair is solved explicitly)");
+        check(std::fabs(thermalPowerLimit(p) - 400.0) < 1e-9,
+              "dual line: thermal capacity still counts both voice coils");
+    }
+
     if (g_failures) std::printf("\n%d FAILURE(S)\n", g_failures);
     else            std::printf("\nAll isobaric tests passed.\n");
     return g_failures;

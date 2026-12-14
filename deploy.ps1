@@ -8,12 +8,19 @@
 
 $ErrorActionPreference = 'Stop'
 
-$BuildDir  = 'E:\Projects\TSBoss\build-win'
+# Paths are relative to this script, so the repo can live on any drive.
+$Root      = $PSScriptRoot
+$BuildDir  = Join-Path $Root 'build-win'
 $BuildExe  = Join-Path $BuildDir 'TSBoss.exe'
-$DeployDir = 'E:\Projects\TSBoss\deploy'
+$DeployDir = Join-Path $Root 'deploy'
 $DeployExe = Join-Path $DeployDir 'TSBoss.exe'
 $QtBin     = 'C:\Qt\6.8.3\mingw_64\bin'
 $WinDeploy = Join-Path $QtBin 'windeployqt6.exe'
+
+# CMake, Ninja and MinGW live under C:\Qt\Tools (not on the system PATH), so
+# put them on PATH for this script only.
+$ToolBins = @('C:\Qt\Tools\CMake_64\bin', 'C:\Qt\Tools\Ninja', 'C:\Qt\Tools\mingw1310_64\bin')
+$env:PATH = (@($ToolBins | Where-Object { Test-Path $_ }) + $env:PATH) -join ';'
 
 # 1. Close any running instance (so the build can relink and deploy exe is free)
 $running = Get-Process TSBoss -ErrorAction SilentlyContinue
@@ -39,7 +46,7 @@ Copy-Item $BuildExe $DeployExe -Force
 # 3b. Bundle Resources (the Educate button opens the interactive T/S report from
 # a Resources folder next to the exe). Installer picks it up via deploy\*.
 Write-Host 'Copying Resources...' -ForegroundColor Cyan
-Copy-Item 'E:\Projects\TSBoss\Resources' (Join-Path $DeployDir 'Resources') -Recurse -Force
+Copy-Item (Join-Path $Root 'Resources') (Join-Path $DeployDir 'Resources') -Recurse -Force
 
 # 4. Top up the bundled Qt DLLs/plugins (idempotent — safe to re-run)
 Write-Host 'Running windeployqt...' -ForegroundColor Cyan

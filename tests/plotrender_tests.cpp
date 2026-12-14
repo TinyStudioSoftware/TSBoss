@@ -4,6 +4,7 @@
 // Run with --dump <dir> to also write the rendered PNGs for visual review.
 #include "enclosurewidget.h"
 #include "boxmodel.h"
+#include "linephysics.h"
 #include <QApplication>
 #include <QCryptographicHash>
 #include <QImage>
@@ -49,6 +50,35 @@ static BoxModel makeSealed()
     m.Qtc   = m.Qts * std::sqrt(alpha + 1.0);
     m.f3    = m.Fc;          // close enough for rendering purposes
     m.color = QColor("#2563eb");
+    return m;
+}
+
+// Open quarter-wave line: tapered rectangular duct, lightly stuffed, driver
+// offset — every line feature the plots have to cope with at once.
+static BoxModel makeLine()
+{
+    BoxModel m = makeVented();
+    m.name = "Line ref";
+    m.encType = BoxModel::EncType::TransmissionLine;
+    m.lineLength_cm = 170.0; m.lineShape = 1;
+    m.lineWidth_mm = 200.0;      m.lineHeight_mm = 100.0;
+    m.lineMouthWidth_mm = 150.0; m.lineMouthHeight_mm = 100.0;
+    m.lineStuffing_kgm3 = 6.0;   m.lineDriverOffset_pct = 20.0;
+    m.Fc = pp::lineQuarterWave(m);   // the f-quarter marker reads Fc
+    m.f3 = 30.0;
+    m.color = QColor("#16a34a");
+    return m;
+}
+
+// Drivers at each end of a closed line, unequal offsets.
+static BoxModel makeLineDual()
+{
+    BoxModel m = makeLine();
+    m.name = "Line dual";
+    m.lineDualDriver = 1; m.lineClosedEnd = 1; m.Fc = 0.0;
+    m.lineDriverOffset_pct = 0.0; m.lineDriver2Offset_pct = 12.0;
+    m.spl += 10.0 * std::log10(2.0);   // pair sensitivity, as recalculate() sets it
+    m.color = QColor("#9333ea");
     return m;
 }
 
@@ -109,6 +139,32 @@ int main(int argc, char **argv)
     check(fspl != spl, "HPF visibly changes the SPL plot");
     check(fexc != exc, "HPF visibly changes the excursion plot");
 
+    // Transmission lines (single and dual-driver) next to a vented box: every
+    // plot must render them, and the line curves must actually be drawn.
+    const QList<BoxModel> lines = { makeLine(), makeLineDual(), makeVented() };
+    const QImage lspl = renderPlot<ResponsePlot>    ("ResponsePlot+TL",     lines);
+    const QImage lgd  = renderPlot<GroupDelayPlot>  ("GroupDelayPlot+TL",   lines);
+    const QImage lvp  = renderPlot<VoltagePlot>     ("VoltagePlot+TL",      lines);
+    const QImage lexc = renderPlot<ExcursionPlot>   ("ExcursionPlot+TL",    lines);
+    const QImage lpv  = renderPlot<PortVelocityPlot>("PortVelocityPlot+TL", lines);
+    const QImage lmx  = renderPlot<MaxSplPlot>      ("MaxSplPlot+TL",       lines);
+    {
+        // Same list with the lines' data knocked out: the plots must differ,
+        // i.e. the two line models contribute visible curves.
+        QList<BoxModel> gutted = lines;
+        gutted[0].lineLength_cm = 0.0; gutted[1].lineLength_cm = 0.0;
+        check(renderPlot<ResponsePlot>  ("ResponsePlot-TL",   gutted) != lspl,
+              "line models draw SPL curves");
+        check(renderPlot<GroupDelayPlot>("GroupDelayPlot-TL", gutted) != lgd,
+              "line models draw group-delay curves");
+        check(renderPlot<VoltagePlot>   ("VoltagePlot-TL",    gutted) != lvp,
+              "line models draw impedance/voltage curves");
+        check(renderPlot<ExcursionPlot> ("ExcursionPlot-TL",  gutted) != lexc,
+              "line models draw excursion curves");
+        check(renderPlot<MaxSplPlot>    ("MaxSplPlot-TL",     gutted) != lmx,
+              "line models draw max-SPL curves");
+    }
+
     if (wantHashes) {
         printHash("ResponsePlot",     spl);
         printHash("GroupDelayPlot",   gd);
@@ -127,6 +183,12 @@ int main(int argc, char **argv)
         fspl.save(dumpDir + "/ResponsePlot_HPF.png");
         fgd .save(dumpDir + "/GroupDelayPlot_HPF.png");
         fexc.save(dumpDir + "/ExcursionPlot_HPF.png");
+        lspl.save(dumpDir + "/ResponsePlot_TL.png");
+        lgd .save(dumpDir + "/GroupDelayPlot_TL.png");
+        lvp .save(dumpDir + "/VoltagePlot_TL.png");
+        lexc.save(dumpDir + "/ExcursionPlot_TL.png");
+        lpv .save(dumpDir + "/PortVelocityPlot_TL.png");
+        lmx .save(dumpDir + "/MaxSplPlot_TL.png");
         std::printf("PNGs written to %s\n", qPrintable(dumpDir));
     }
 

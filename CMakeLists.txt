@@ -106,6 +106,11 @@ target_link_libraries(portphysics_tests PRIVATE Qt6::Core Qt6::Gui)
 target_include_directories(portphysics_tests PRIVATE src)
 add_test(NAME portphysics_tests COMMAND portphysics_tests)
 
+add_executable(linephysics_tests tests/linephysics_tests.cpp)
+target_link_libraries(linephysics_tests PRIVATE Qt6::Core Qt6::Gui)
+target_include_directories(linephysics_tests PRIVATE src)
+add_test(NAME linephysics_tests COMMAND linephysics_tests)
+
 add_executable(drivercsv_tests tests/drivercsv_tests.cpp src/drivercsv.cpp)
 target_link_libraries(drivercsv_tests PRIVATE Qt6::Core)
 target_include_directories(drivercsv_tests PRIVATE src)

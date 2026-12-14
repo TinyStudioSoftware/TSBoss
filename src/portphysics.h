@@ -46,22 +46,47 @@ inline bool hasPortedData(const BoxModel &m)
         && m.fb > 0 && m.QL > 0;
 }
 
-// Effective driver parameters scaled for multi-driver wiring mode.
+// Effective driver parameters scaled for multi-driver wiring mode — the one
+// composite driver the circuit solves for.
 // Series  (default): BL×N, Re×N — impedances add, force adds.
 // Parallel:          BL×1, Re/N — all coils see same voltage.
-// Separate:          BL×N, Re×1 — each driver driven by its own amp channel.
+// Separate:          one amp channel per driver. Every coil sits across its
+//                    own amp's voltage, so the DYNAMICS are exactly the
+//                    parallel case; only what one amp sees differs — a single
+//                    driver, i.e. N× the parallel combination (zScale).
+//                    (BL×N with Re×1 — series coils on one coil's resistance —
+//                    is not that system: it has N× the electrical damping.)
 // mms and Sd always scale by N (mechanical loads add coherently).
-struct DriverScaling { double BL, Re_eff, mms, Sd; };
+// zScale converts the composite's electrical impedance into the impedance ONE
+// amplifier sees; the solvers report that as Zin.
+struct DriverScaling { double BL, Re_eff, mms, Sd; double zScale = 1.0; };
 inline DriverScaling driverScaling(const BoxModel &m)
 {
     const double N   = m.numDrivers;
     const double mms = m.mms_g * 1e-3 * N;
     const double Sd  = m.Sd_cm2 * 1e-4 * N;
     switch (m.wiringMode) {
-        case BoxModel::WiringMode::Parallel: return { m.BL,       m.Re / N, mms, Sd };
-        case BoxModel::WiringMode::Separate: return { m.BL * N,   m.Re,     mms, Sd };
-        default:                             return { m.BL * N,   m.Re * N, mms, Sd };
+        case BoxModel::WiringMode::Parallel: return { m.BL,       m.Re / N, mms, Sd, 1.0 };
+        case BoxModel::WiringMode::Separate: return { m.BL,       m.Re / N, mms, Sd, N   };
+        default:                             return { m.BL * N,   m.Re * N, mms, Sd, 1.0 };
     }
+}
+
+// Amplifier channels sharing the total power: one per driver in Separate
+// mode, otherwise a single amp feeds the whole system.
+inline double ampChannels(const BoxModel &m)
+{
+    return m.wiringMode == BoxModel::WiringMode::Separate
+         ? double(std::max(1, m.numDrivers)) : 1.0;
+}
+
+// Terminal voltage [V RMS] when `power` [W] is the TOTAL electrical power
+// into the whole system and Zin is the impedance one amp sees. Each amp
+// delivers its equal share: V = √((P / channels) · Zin).
+inline double driveVoltage(const BoxModel &m, double power, double Zin)
+{
+    return (Zin > 0.0 && power > 0.0)
+         ? std::sqrt(power / ampChannels(m) * Zin) : 0.0;
 }
 
 // Turbulent end-loss coefficient from the existing portFlare field:
@@ -78,9 +103,18 @@ inline double flareK(int portFlare)
     }
 }
 
-// Turbulent end-loss resistance for a port at air velocity u [m/s], per-port area Ap [m²].
-inline double portTurbR(double u, double Ap, int flare)
-{ return 0.5 * RHO * flareK(flare) * std::abs(u) / std::max(Ap, 1e-9); }
+// Turbulent end-loss acoustic resistance of nPorts identical ports in parallel,
+// each at air velocity u [m/s] with per-port area Ap [m²].
+// The minor-loss pressure drop Δp = ½·ρ·K·u² is common to all the ports, while
+// the volume velocity through them is U = nPorts·Ap·u, so
+//   R = Δp / U = ½·ρ·K·|u| / (nPorts·Ap)
+// — N ports are exactly one port of N× the area. (Leaving the port count out
+// made the loss, and with it the port compression, N× too strong.)
+inline double portTurbR(double u, double Ap, int flare, int nPorts = 1)
+{
+    return 0.5 * RHO * flareK(flare) * std::abs(u)
+         / (std::max(1, nPorts) * std::max(Ap, 1e-9));
+}
 
 // Chuffing-onset air velocity [m/s] for the displayed reference line, by flare.
 // A flare/radius keeps the flow attached through the area change, delaying the
@@ -109,7 +143,7 @@ inline Cpx portZ(const BoxModel &m, double f, double u)
     const double Rp_visc = omegab * Map0 / m.QL;
 
     const double Ap      = std::max(portArea_m2(m), 1e-9);
-    const double Rp_turb = portTurbR(u, Ap, m.portFlare);
+    const double Rp_turb = portTurbR(u, Ap, m.portFlare, m.numPorts);
     // mapVelCoeff is a BoxModel field defaulting to 0 (tuning-shift hook, off in v1),
     // so Map == Map0 today; wired in for later validation.
     const double Map     = Map0 * (1.0 - m.mapVelCoeff * std::abs(u));
@@ -139,7 +173,7 @@ inline PortCoreResult portCore(const BoxModel &m, double f, const Cpx &Zport)
     const Cpx v   = Cpx(BL) / denom;
     const Cpx Up  = (Sd * v * Za) / Zport;
     const Cpx Zmot = Zm + Cpx(Sd*Sd)*Za;
-    const double Zin = std::abs(Ze + Cpx(BL*BL) / Zmot);
+    const double Zin = ds.zScale * std::abs(Ze + Cpx(BL*BL) / Zmot);   // per amp
     return { Sd * v, Up, Zin };
 }
 
@@ -149,7 +183,8 @@ struct PortedAmps { Cpx cone, port; };
 struct PortedSolution { Cpx cone, port; double Zin; double u; };
 
 // Fixed-point solve: port loss depends on velocity u, and u depends on the
-// drive voltage V = sqrt(power*Zin). Iterate to convergence using under-relaxation
+// drive voltage (driveVoltage(): `power` is the TOTAL into the system, Zin what
+// one amp sees). Iterate to convergence using under-relaxation
 // (alpha=0.5) to guarantee contraction for small port areas / high power where the
 // plain map has gain >1 and diverges. Cold start u=0; tolerance 1e-4 relative.
 inline PortedSolution portedSolve(const BoxModel &m, double f, double power)
@@ -162,7 +197,7 @@ inline PortedSolution portedSolve(const BoxModel &m, double f, double power)
     PortCoreResult c{};             // populated on the first loop iteration (cold start u=0)
     for (int i = 0; i < 24; ++i) {
         c = portCore(m, f, portZ(m, f, u));
-        const double V = (c.Zin > 0.0 && power > 0.0) ? std::sqrt(power * c.Zin) : 0.0;
+        const double V = driveVoltage(m, power, c.Zin);
         const double target = std::abs(c.port) * V / (N * Ap);
         const double u_new  = u + alpha * (target - u);   // relaxed step toward fixed point
         if (std::abs(u_new - u) <= 1e-4 * std::max(u_new, 1.0)) { u = u_new; break; }

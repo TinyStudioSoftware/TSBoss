@@ -87,6 +87,66 @@ int main()
         check(b.color == a.color,                           "roundtrip: color");
     }
 
+    // ── Transmission-line round-trip ──────────────────────────────
+    {
+        BoxModel a = makeFullModel();
+        a.name    = "Test TL";
+        a.encType = BoxModel::EncType::TransmissionLine;
+        // Non-default value in every line field.
+        a.lineLength_cm = 185.0;  a.lineShape = 1;
+        a.lineDiameter_mm = 135.0;
+        a.lineWidth_mm = 260.0;   a.lineHeight_mm = 140.0;
+        a.lineMouthDiameter_mm = 90.0;
+        a.lineMouthWidth_mm = 180.0; a.lineMouthHeight_mm = 110.0;
+        a.lineStuffing_kgm3 = 12.5;
+        a.lineDriverOffset_pct = 33.5; a.lineDriver2Offset_pct = 12.0;
+        a.lineClosedEnd = 1; a.lineDualDriver = 1; a.lineDualFlip = 1;
+
+        const QJsonObject j = modelToJson(a);
+        const BoxModel b = modelFromJson(j);
+        check(b.encType == BoxModel::EncType::TransmissionLine,
+                                                            "roundtrip TL: encType");
+        check(b.lineLength_cm == a.lineLength_cm && b.lineShape == a.lineShape,
+                                                            "roundtrip TL: length/shape");
+        check(b.lineDiameter_mm == a.lineDiameter_mm
+              && b.lineWidth_mm == a.lineWidth_mm
+              && b.lineHeight_mm == a.lineHeight_mm,        "roundtrip TL: bore");
+        check(b.lineMouthDiameter_mm == a.lineMouthDiameter_mm
+              && b.lineMouthWidth_mm == a.lineMouthWidth_mm
+              && b.lineMouthHeight_mm == a.lineMouthHeight_mm,
+                                                            "roundtrip TL: mouth");
+        check(b.lineStuffing_kgm3 == a.lineStuffing_kgm3,   "roundtrip TL: stuffing");
+        check(b.lineDriverOffset_pct == a.lineDriverOffset_pct
+              && b.lineDriver2Offset_pct == a.lineDriver2Offset_pct,
+                                                            "roundtrip TL: driver positions");
+        check(b.lineClosedEnd == a.lineClosedEnd
+              && b.lineDualDriver == a.lineDualDriver
+              && b.lineDualFlip == a.lineDualFlip,          "roundtrip TL: end mode/dual/flip");
+
+        // Builds that predate encType read the legacy bools: a line must not
+        // masquerade as a vented box or an infinite baffle there.
+        check(j["encType"].toString() == "line",            "TL: encType written as \"line\"");
+        check(!j["isVented"].toBool() && !j["isInfiniteBaffle"].toBool(),
+                                                            "TL: legacy bools stay false");
+
+        // Files written before the line fields existed load the struct defaults.
+        const BoxModel d;
+        const BoxModel old = modelFromJson(QJsonObject{{"name", "Pre-TL"}});
+        check(old.lineLength_cm == d.lineLength_cm && old.lineShape == d.lineShape
+              && old.lineDiameter_mm == d.lineDiameter_mm
+              && old.lineWidth_mm == d.lineWidth_mm
+              && old.lineHeight_mm == d.lineHeight_mm,      "pre-TL file: bore defaults");
+        check(old.lineMouthDiameter_mm == 0.0 && old.lineMouthWidth_mm == 0.0
+              && old.lineMouthHeight_mm == 0.0 && old.lineStuffing_kgm3 == 0.0
+              && old.lineDriverOffset_pct == 0.0 && old.lineDriver2Offset_pct == 0.0,
+                                                            "pre-TL file: straight, empty, end-driven");
+        check(old.lineClosedEnd == 0 && old.lineDualDriver == 0 && old.lineDualFlip == 0,
+                                                            "pre-TL file: open end, single driver");
+
+        QJsonObject bad; bad["lineShape"] = 7;
+        check(modelFromJson(bad).lineShape == 1,            "clamp: lineShape");
+    }
+
     // ── Envelopes carry type + version ────────────────────────────
     {
         const QJsonObject box = tsboxDocument(makeFullModel());
