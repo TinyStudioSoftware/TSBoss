@@ -45,8 +45,14 @@ Copy-Item $BuildExe $DeployExe -Force
 
 # 3b. Bundle Resources (the Educate button opens the interactive T/S report from
 # a Resources folder next to the exe). Installer picks it up via deploy\*.
+#
+# Replace the destination rather than copy onto it: Copy-Item onto an EXISTING
+# folder nests the source inside it (deploy\Resources\Resources), which shipped
+# every bundled file twice on each run after the first.
 Write-Host 'Copying Resources...' -ForegroundColor Cyan
-Copy-Item (Join-Path $Root 'Resources') (Join-Path $DeployDir 'Resources') -Recurse -Force
+$DeployRes = Join-Path $DeployDir 'Resources'
+if (Test-Path $DeployRes) { Remove-Item $DeployRes -Recurse -Force }
+Copy-Item (Join-Path $Root 'Resources') $DeployRes -Recurse -Force
 
 # 4. Top up the bundled Qt DLLs/plugins (idempotent — safe to re-run)
 Write-Host 'Running windeployqt...' -ForegroundColor Cyan

@@ -225,7 +225,7 @@ void ResponsePlot::paintEvent(QPaintEvent *)
             {
                 QPainterPath path = buildPortedPath([mp](const BoxModel &mm, double ff){ return portedSplRaw(mm, ff, mp); });
                 QColor c = m.color; if (!active) c.setAlpha(100);
-                p.setPen(QPen(c, active ? 3.0 : 1.8, Qt::SolidLine));
+                p.setPen(QPen(c, lw(active ? 3.0 : 1.8), Qt::SolidLine));
                 p.setBrush(Qt::NoBrush);
                 p.drawPath(path);
             }
@@ -233,7 +233,7 @@ void ResponsePlot::paintEvent(QPaintEvent *)
             {
                 QPainterPath path = buildPortedPath([mp](const BoxModel &mm, double ff){ return portedConeSplRaw(mm, ff, mp); });
                 QColor c = m.color; c.setAlpha(active ? 160 : 70);
-                QPen pen(c, active ? 1.8 : 1.2, Qt::DashLine);
+                QPen pen(c, lw(active ? 1.8 : 1.2), Qt::DashLine);
                 p.setPen(pen); p.setBrush(Qt::NoBrush);
                 p.drawPath(path);
             }
@@ -241,7 +241,7 @@ void ResponsePlot::paintEvent(QPaintEvent *)
             {
                 QPainterPath path = buildPortedPath([mp](const BoxModel &mm, double ff){ return portedPortSplRaw(mm, ff, mp); });
                 QColor c = m.color; c.setAlpha(active ? 160 : 70);
-                QPen pen(c, active ? 1.8 : 1.2, Qt::DotLine);
+                QPen pen(c, lw(active ? 1.8 : 1.2), Qt::DotLine);
                 p.setPen(pen); p.setBrush(Qt::NoBrush);
                 p.drawPath(path);
             }
@@ -275,7 +275,7 @@ void ResponsePlot::paintEvent(QPaintEvent *)
             {
                 QPainterPath path = buildBPath([&](const BoxModel &mm, double ff){ return bandpassSplRaw(mm, ff, mp); });
                 QColor c = m.color; if (!active) c.setAlpha(100);
-                p.setPen(QPen(c, active ? 3.0 : 1.8, Qt::SolidLine));
+                p.setPen(QPen(c, lw(active ? 3.0 : 1.8), Qt::SolidLine));
                 p.setBrush(Qt::NoBrush); p.drawPath(path);
             }
             // For BP6: show individual port contributions (total = front − rear,
@@ -285,12 +285,12 @@ void ResponsePlot::paintEvent(QPaintEvent *)
                 // Front port — dotted
                 QPainterPath fpPath = buildBPath([&](const BoxModel &mm, double ff){ return bandpassFrontPortSplRaw(mm, ff, mp); });
                 QColor cf = m.color; cf.setAlpha(active ? 160 : 70);
-                p.setPen(QPen(cf, active ? 1.8 : 1.2, Qt::DotLine));
+                p.setPen(QPen(cf, lw(active ? 1.8 : 1.2), Qt::DotLine));
                 p.setBrush(Qt::NoBrush); p.drawPath(fpPath);
                 // Rear port — dashed
                 QPainterPath rpPath = buildBPath([&](const BoxModel &mm, double ff){ return bandpassRearPortSplRaw(mm, ff, mp); });
                 QColor cr = m.color; cr.setAlpha(active ? 160 : 70);
-                p.setPen(QPen(cr, active ? 1.8 : 1.2, Qt::DashLine));
+                p.setPen(QPen(cr, lw(active ? 1.8 : 1.2), Qt::DashLine));
                 p.setBrush(Qt::NoBrush); p.drawPath(rpPath);
             }
         } else if (isTL(m)) {
@@ -316,21 +316,21 @@ void ResponsePlot::paintEvent(QPaintEvent *)
             {
                 QPainterPath path = buildLinePath([](const BoxModel &mm, double ff){ return lineSplRaw(mm, ff); });
                 QColor c = m.color; if (!active) c.setAlpha(100);
-                p.setPen(QPen(c, active ? 3.0 : 1.8, Qt::SolidLine));
+                p.setPen(QPen(c, lw(active ? 3.0 : 1.8), Qt::SolidLine));
                 p.setBrush(Qt::NoBrush); p.drawPath(path);
             }
             // Cone contribution — dashed
             {
                 QPainterPath path = buildLinePath([](const BoxModel &mm, double ff){ return lineConeSplRaw(mm, ff); });
                 QColor c = m.color; c.setAlpha(active ? 160 : 70);
-                p.setPen(QPen(c, active ? 1.8 : 1.2, Qt::DashLine));
+                p.setPen(QPen(c, lw(active ? 1.8 : 1.2), Qt::DashLine));
                 p.setBrush(Qt::NoBrush); p.drawPath(path);
             }
             // Open-end (exit) contribution — dotted
             {
                 QPainterPath path = buildLinePath([](const BoxModel &mm, double ff){ return lineExitSplRaw(mm, ff); });
                 QColor c = m.color; c.setAlpha(active ? 160 : 70);
-                p.setPen(QPen(c, active ? 1.8 : 1.2, Qt::DotLine));
+                p.setPen(QPen(c, lw(active ? 1.8 : 1.2), Qt::DotLine));
                 p.setBrush(Qt::NoBrush); p.drawPath(path);
             }
         } else {
@@ -352,19 +352,19 @@ void ResponsePlot::paintEvent(QPaintEvent *)
             }
             QColor c = m.color;
             if (!active) c.setAlpha(100);
-            p.setPen(QPen(c, active ? 3.0 : 1.8));
+            p.setPen(QPen(c, lw(active ? 3.0 : 1.8)));
             p.setBrush(Qt::NoBrush);
             p.drawPath(curve);
         }
     };
 
     p.setClipRect(area);
-    // Inactive curves first
+    // De-emphasised curves first, the emphasised one(s) on top — the active
+    // model on screen, every model in print mode.
     for (int i = 0; i < m_models.size(); ++i)
-        if (i != m_activeIdx) drawCurve(m_models[i], false);
-    // Active curve on top
-    if (m_activeIdx >= 0 && m_activeIdx < m_models.size())
-        drawCurve(m_models[m_activeIdx], true);
+        if (!emphasised(i)) drawCurve(m_models[i], false);
+    for (int i = 0; i < m_models.size(); ++i)
+        if (emphasised(i)) drawCurve(m_models[i], true);
     p.setClipping(false);
 
 
@@ -402,7 +402,7 @@ void ResponsePlot::paintEvent(QPaintEvent *)
                             .arg(m_cabin->gain >= 0 ? "+" : "")
                             .arg(m_cabin->gain, 0, 'f', 0),
                         Qt::DotLine, true, true});
-        drawLegend(p, area, leg);
+        if (!printMode()) drawLegend(p, area, leg);
     }
 
     // Key frequency markers for active model
@@ -716,16 +716,16 @@ void GroupDelayPlot::paintEvent(QPaintEvent *)
             }
         }
         QColor c = m.color; if (!active) c.setAlpha(100);
-        p.setPen(QPen(c, active ? 3.0 : 1.8));
+        p.setPen(QPen(c, lw(active ? 3.0 : 1.8)));
         p.setBrush(Qt::NoBrush);
         p.drawPath(curve);
     };
 
     p.setClipRect(area);
     for (int i = 0; i < m_models.size(); ++i)
-        if (i != m_activeIdx) drawCurve(m_models[i], false);
-    if (m_activeIdx >= 0 && m_activeIdx < m_models.size())
-        drawCurve(m_models[m_activeIdx], true);
+        if (!emphasised(i)) drawCurve(m_models[i], false);
+    for (int i = 0; i < m_models.size(); ++i)
+        if (emphasised(i)) drawCurve(m_models[i], true);
     p.setClipping(false);
 
     // Legend
@@ -738,7 +738,7 @@ void GroupDelayPlot::paintEvent(QPaintEvent *)
                 : (m.Fc <= 0 || m.Qtc <= 0)) continue;
             leg.append({m.color, m.name, Qt::SolidLine, i == m_activeIdx, false});
         }
-        drawLegend(p, area, leg);
+        if (!printMode()) drawLegend(p, area, leg);
     }
 
     // Cursor overlay
@@ -783,8 +783,11 @@ void VoltagePlot::paintEvent(QPaintEvent *)
     p.setRenderHint(QPainter::Antialiasing);
     p.fillRect(rect(), CLR_PAGE_BG());
 
-    // Wide right margin: two scales live there (Current inner, Impedance outer).
-    const int ml = 58, mr = 88, mt = 16, mb = 42;
+    // Impedance alone (print): it takes the left axis and the right-hand
+    // scales disappear. All three (screen): wide right margin, because two
+    // scales live there (Current inner, Impedance outer).
+    const bool onlyZ = m_traces == Traces::Impedance;
+    const int ml = 58, mr = onlyZ ? 16 : 88, mt = 16, mb = 42;
     const QRectF area(ml, mt, width()-ml-mr, height()-mt-mb);
     p.fillRect(area, CLR_PLOT_BG());
 
@@ -830,6 +833,9 @@ void VoltagePlot::paintEvent(QPaintEvent *)
     iMax = std::ceil(iMax * 1.1 * 4.0) / 4.0;  // round to 0.25 A
     if (iMax < 0.5) iMax = 0.5;
     zMax = std::ceil(zMax * 1.1 / 5.0) * 5.0;  // round to 5 Ω
+    // Impedance alone is read on the left axis: give it that axis' range, so
+    // yPx() and zPx() coincide and the grid below is in ohms.
+    if (onlyZ) { yMin = 0.0; yMax = zMax; }
 
     auto xPx = [&](double f) { return area.left() + area.width()*(std::log10(f)-lfMin)/(lfMax-lfMin); };
     auto yPx = [&](double v) { return area.top()  + area.height()*(yMax-v)/(yMax-yMin); };
@@ -848,7 +854,8 @@ void VoltagePlot::paintEvent(QPaintEvent *)
     const double gFreqs[] = {20,30,50,70,100,200,300,500,700,1000};
     for (double f : gFreqs)
         p.drawLine(QPointF(xPx(f), area.top()), QPointF(xPx(f), area.bottom()));
-    const double yStep = yMax > 50 ? 10.0 : yMax > 20 ? 5.0 : 2.0;
+    const double yStep = (onlyZ && yMax > 100) ? 25.0
+                       : yMax > 50 ? 10.0 : yMax > 20 ? 5.0 : 2.0;
     for (double v = 0; v <= yMax+0.01; v += yStep)
         p.drawLine(QPointF(area.left(), yPx(v)), QPointF(area.right(), yPx(v)));
 
@@ -862,21 +869,23 @@ void VoltagePlot::paintEvent(QPaintEvent *)
         p.drawText(QRectF(0, yPx(v)-8, area.left()-4, 16),
                    Qt::AlignRight|Qt::AlignVCenter, QString::number(int(v)));
 
-    // Inner right scale — Current (A) at convenient tick steps.
-    const double iStep = iMax > 20 ? 5.0 : iMax > 8 ? 2.0 : iMax > 4 ? 1.0
-                       : iMax > 2 ? 0.5 : iMax > 1 ? 0.25 : 0.1;
-    for (double a = 0; a <= iMax + 1e-6; a += iStep) {
-        p.drawText(QRectF(area.right()+4, iPx(a)-8, 26, 16),
-                   Qt::AlignLeft|Qt::AlignVCenter, fmtI(a));
-    }
+    if (!onlyZ) {
+        // Inner right scale — Current (A) at convenient tick steps.
+        const double iStep = iMax > 20 ? 5.0 : iMax > 8 ? 2.0 : iMax > 4 ? 1.0
+                           : iMax > 2 ? 0.5 : iMax > 1 ? 0.25 : 0.1;
+        for (double a = 0; a <= iMax + 1e-6; a += iStep) {
+            p.drawText(QRectF(area.right()+4, iPx(a)-8, 26, 16),
+                       Qt::AlignLeft|Qt::AlignVCenter, fmtI(a));
+        }
 
-    // Outer right scale — Impedance (Ω), read against the dotted curves.
-    const double zStep = zMax > 100 ? 25.0 : zMax > 50 ? 10.0
-                       : zMax > 20  ?  5.0 : 2.0;
-    p.setPen(CLR_GREY_LT());
-    for (double z = 0; z <= zMax + 1e-6; z += zStep) {
-        p.drawText(QRectF(area.right()+34, zPx(z)-8, 24, 16),
-                   Qt::AlignLeft|Qt::AlignVCenter, QString::number(int(z)));
+        // Outer right scale — Impedance (Ω), read against the dotted curves.
+        const double zStep = zMax > 100 ? 25.0 : zMax > 50 ? 10.0
+                           : zMax > 20  ?  5.0 : 2.0;
+        p.setPen(CLR_GREY_LT());
+        for (double z = 0; z <= zMax + 1e-6; z += zStep) {
+            p.drawText(QRectF(area.right()+34, zPx(z)-8, 24, 16),
+                       Qt::AlignLeft|Qt::AlignVCenter, QString::number(int(z)));
+        }
     }
 
     // Axis titles
@@ -885,16 +894,18 @@ void VoltagePlot::paintEvent(QPaintEvent *)
     p.translate(14, area.center().y());
     p.rotate(-90);
     p.drawText(QRectF(-area.height()/2.0, -14.0, area.height(), 28.0),
-               Qt::AlignCenter, "Voltage  (V RMS)");
+               Qt::AlignCenter, onlyZ ? "Impedance  (Ω)" : "Voltage  (V RMS)");
     p.restore();
 
     // Right axis title — both right-hand scales in one line
-    p.save();
-    p.translate(width()-12, area.center().y());
-    p.rotate(-90);
-    p.drawText(QRectF(-area.height()/2.0, -14.0, area.height(), 28.0),
-               Qt::AlignCenter, "Current  (A RMS)   ·   Impedance  (Ω)");
-    p.restore();
+    if (!onlyZ) {
+        p.save();
+        p.translate(width()-12, area.center().y());
+        p.rotate(-90);
+        p.drawText(QRectF(-area.height()/2.0, -14.0, area.height(), 28.0),
+                   Qt::AlignCenter, "Current  (A RMS)   ·   Impedance  (Ω)");
+        p.restore();
+    }
 
     p.drawText(QRectF(area.left(), area.bottom()+20, area.width(), 16),
                Qt::AlignHCenter, "Frequency (Hz)");
@@ -903,7 +914,8 @@ void VoltagePlot::paintEvent(QPaintEvent *)
     p.setPen(QPen(CLR_GREY_DK(), 1.5));
     p.drawLine(QPointF(area.left(),  area.top()),    QPointF(area.left(),  area.bottom()));
     p.drawLine(QPointF(area.left(),  area.bottom()), QPointF(area.right(), area.bottom()));
-    p.drawLine(QPointF(area.right(), area.top()),    QPointF(area.right(), area.bottom()));
+    if (!onlyZ)
+        p.drawLine(QPointF(area.right(), area.top()),    QPointF(area.right(), area.bottom()));
 
     if (!anyValid) {
         p.setPen(CLR_GREY_LT());
@@ -967,22 +979,32 @@ void VoltagePlot::paintEvent(QPaintEvent *)
         QColor c = m.color; if (!active) c.setAlpha(100);
         p.setBrush(Qt::NoBrush);
         // Voltage — solid
-        p.setPen(QPen(c, active ? 3.0 : 1.8));
-        p.drawPath(vPath);
+        if (!onlyZ) {
+            p.setPen(QPen(c, lw(active ? 3.0 : 1.8)));
+            p.drawPath(vPath);
+        }
         // Current — dashed, slightly thinner
-        p.setPen(QPen(c, active ? 2.0 : 1.2, Qt::DashLine));
-        p.drawPath(iPath);
-        // Impedance — dotted, on the outer right scale
-        QColor cz = m.color; cz.setAlpha(active ? 170 : 70);
-        p.setPen(QPen(cz, active ? 1.8 : 1.2, Qt::DotLine));
-        p.drawPath(zPath);
+        if (!onlyZ) {
+            p.setPen(QPen(c, lw(active ? 2.0 : 1.2), Qt::DashLine));
+            p.drawPath(iPath);
+        }
+        // Impedance — dotted on the outer right scale; solid when it is the
+        // only quantity drawn.
+        if (onlyZ) {
+            p.setPen(QPen(c, lw(active ? 3.0 : 1.8)));
+            p.drawPath(zPath);
+        } else {
+            QColor cz = m.color; cz.setAlpha(active ? 170 : 70);
+            p.setPen(QPen(cz, lw(active ? 1.8 : 1.2), Qt::DotLine));
+            p.drawPath(zPath);
+        }
     };
 
     p.setClipRect(area);
     for (int i = 0; i < m_models.size(); ++i)
-        if (i != m_activeIdx) drawCurve(m_models[i], false);
-    if (m_activeIdx >= 0 && m_activeIdx < m_models.size())
-        drawCurve(m_models[m_activeIdx], true);
+        if (!emphasised(i)) drawCurve(m_models[i], false);
+    for (int i = 0; i < m_models.size(); ++i)
+        if (emphasised(i)) drawCurve(m_models[i], true);
     p.setClipping(false);
 
     // Legend — left-anchored (curves crowd the top-right), with a key for
@@ -999,7 +1021,7 @@ void VoltagePlot::paintEvent(QPaintEvent *)
             leg.append({CLR_GREY(), "Current (inner right)",   Qt::DashLine,  true, true});
             leg.append({CLR_GREY(), "Impedance (outer right)", Qt::DotLine,   true, true});
         }
-        drawLegend(p, area, leg, /*anchorRight=*/false);
+        if (!printMode()) drawLegend(p, area, leg, /*anchorRight=*/false);
     }
 
     // Cursor overlay
@@ -1157,16 +1179,16 @@ void ExcursionPlot::paintEvent(QPaintEvent *)
             if (first) { curve.moveTo(pt); first = false; } else curve.lineTo(pt);
         }
         QColor c = m.color; if (!active) c.setAlpha(100);
-        p.setPen(QPen(c, active ? 3.0 : 1.8));
+        p.setPen(QPen(c, lw(active ? 3.0 : 1.8)));
         p.setBrush(Qt::NoBrush);
         p.drawPath(curve);
     };
 
     p.setClipRect(area);
     for (int i = 0; i < m_models.size(); ++i)
-        if (i != m_activeIdx) drawCurve(m_models[i], false);
-    if (m_activeIdx >= 0 && m_activeIdx < m_models.size())
-        drawCurve(m_models[m_activeIdx], true);
+        if (!emphasised(i)) drawCurve(m_models[i], false);
+    for (int i = 0; i < m_models.size(); ++i)
+        if (emphasised(i)) drawCurve(m_models[i], true);
     p.setClipping(false);
 
     // Legend
@@ -1184,7 +1206,7 @@ void ExcursionPlot::paintEvent(QPaintEvent *)
                 leg.append({m.color, QString("Xlim %1 mm").arg(m.xlim_mm, 0, 'f', 1),
                             Qt::DotLine, active, true});
         }
-        drawLegend(p, area, leg);
+        if (!printMode()) drawLegend(p, area, leg);
     }
 
     // Cursor overlay
@@ -1338,14 +1360,14 @@ void PortVelocityPlot::paintEvent(QPaintEvent *)
                    Qt::AlignRight|Qt::AlignVCenter, lbl);
     }
 
-    // Per-port chuffing limit line(s) for the active model. A BP6 with different
-    // front/rear flares shows two; equal flares (and vented/BP4) collapse to one.
-    if (m_activeIdx >= 0 && m_activeIdx < m_models.size()) {
-        const BoxModel &am = m_models[m_activeIdx];
+    // Per-port chuffing limit line(s) for the emphasised model(s) — the active
+    // one on screen, all of them in print mode. A BP6 with different front/rear
+    // flares shows two; equal flares (and vented/BP4) collapse to one.
+    {
         QVector<double> limits;
         for (const auto &cv : curves) {
-            if (cv.modelIdx != m_activeIdx) continue;
-            const double lim = chuffLimit(pvFlare(am, cv.kind));
+            if (!emphasised(cv.modelIdx)) continue;
+            const double lim = chuffLimit(pvFlare(m_models[cv.modelIdx], cv.kind));
             if (!limits.contains(lim)) limits.push_back(lim);
         }
         for (double lim : limits) {
@@ -1358,6 +1380,7 @@ void PortVelocityPlot::paintEvent(QPaintEvent *)
                        Qt::AlignLeft|Qt::AlignVCenter,
                        QString("%1 m/s limit").arg(int(std::round(lim))));
         }
+        p.setFont(small);   // the limit labels switched to 7 pt
     }
 
     // Axis titles
@@ -1396,16 +1419,16 @@ void PortVelocityPlot::paintEvent(QPaintEvent *)
             if (first) { curve.moveTo(pt); first = false; } else curve.lineTo(pt);
         }
         QColor c = m.color; if (!active) c.setAlpha(100);
-        p.setPen(QPen(c, active ? 3.0 : 1.8, cv.style));
+        p.setPen(QPen(c, lw(active ? 3.0 : 1.8), cv.style));
         p.setBrush(Qt::NoBrush);
         p.drawPath(curve);
     };
 
     p.setClipRect(area);
     for (const auto &cv : curves)
-        if (cv.modelIdx != m_activeIdx) drawPV(cv, false);
+        if (!emphasised(cv.modelIdx)) drawPV(cv, false);
     for (const auto &cv : curves)
-        if (cv.modelIdx == m_activeIdx) drawPV(cv, true);
+        if (emphasised(cv.modelIdx)) drawPV(cv, true);
     p.setClipping(false);
 
     // Legend
@@ -1416,7 +1439,7 @@ void PortVelocityPlot::paintEvent(QPaintEvent *)
             leg.append({m.color, m.name + cv.suffix, cv.style,
                         cv.modelIdx == m_activeIdx, false});
         }
-        drawLegend(p, area, leg);
+        if (!printMode()) drawLegend(p, area, leg);
     }
 
     // Cursor overlay
@@ -1561,20 +1584,20 @@ void MaxSplPlot::paintEvent(QPaintEvent *)
         const BoxModel &m = m_models[cv.modelIdx];
         QColor c = m.color; if (!active) c.setAlpha(100);
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(c, active ? 3.0 : 1.8));
+        p.setPen(QPen(c, lw(active ? 3.0 : 1.8)));
         p.drawPath(buildPath(cv.pts));
         if (!cv.thermalPts.isEmpty()) {
             QColor ct = m.color; ct.setAlpha(active ? 170 : 70);
-            p.setPen(QPen(ct, active ? 1.8 : 1.2, Qt::DashLine));
+            p.setPen(QPen(ct, lw(active ? 1.8 : 1.2), Qt::DashLine));
             p.drawPath(buildPath(cv.thermalPts));
         }
     };
 
     p.setClipRect(area);
     for (const auto &cv : curves)
-        if (cv.modelIdx != m_activeIdx) drawCurve(cv, false);
+        if (!emphasised(cv.modelIdx)) drawCurve(cv, false);
     for (const auto &cv : curves)
-        if (cv.modelIdx == m_activeIdx) drawCurve(cv, true);
+        if (emphasised(cv.modelIdx)) drawCurve(cv, true);
     p.setClipping(false);
 
     // Legend
@@ -1592,7 +1615,7 @@ void MaxSplPlot::paintEvent(QPaintEvent *)
                 leg.append({m.color, lbl, Qt::DashLine, active, true});
             }
         }
-        drawLegend(p, area, leg);
+        if (!printMode()) drawLegend(p, area, leg);
     }
 
     // Cursor overlay — shows the operative ceiling, allowed power and the

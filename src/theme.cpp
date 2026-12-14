@@ -124,9 +124,40 @@ static QColor l_cursorBg()      { return QColor("#FBF8EE"); }
 static QColor l_statusError()   { return QColor("#B91C1C"); }
 static QColor l_statusWarn()    { return QColor("#B45309"); }
 
+// ─── Print palette ───────────────────────────────────────────────────
+// Paper: pure white surfaces (a tinted plot would print as a grey box) and
+// neutral ink. Everything not listed here falls back to the light palette.
+static QColor p_pageBg()        { return QColor("#FFFFFF"); }
+static QColor p_panelBg()       { return QColor("#FFFFFF"); }
+static QColor p_sunkenBg()      { return QColor("#F3F3F3"); }
+static QColor p_inputBg()       { return QColor("#FFFFFF"); }
+static QColor p_inputBgFocus()  { return QColor("#FFFFFF"); }
+static QColor p_statusBarBg()   { return l_statusBarBg(); }
+static QColor p_plotBg()        { return QColor("#FFFFFF"); }
+static QColor p_sidebarBg()     { return l_sidebarBg(); }
+static QColor p_border()        { return QColor("#C4C4C4"); }
+static QColor p_borderStrong()  { return QColor("#8C8C8C"); }
+static QColor p_gridLine()      { return QColor("#D6D6D6"); }
+static QColor p_textPrimary()   { return QColor("#111111"); }
+static QColor p_textSecondary() { return QColor("#333333"); }
+static QColor p_textMuted()     { return QColor("#3F3F3F"); }  // tick labels
+static QColor p_textDisabled()  { return QColor("#9A9A9A"); }
+static QColor p_textUnit()      { return QColor("#555555"); }
+static QColor p_accent()        { return l_accent(); }
+static QColor p_accentHover()   { return l_accentHover(); }
+static QColor p_accentLight()   { return l_accentLight(); }
+static QColor p_accentPressed() { return l_accentPressed(); }
+static QColor p_plotDim()       { return QColor("#7A7A7A"); }
+static QColor p_statusError()   { return QColor("#B91C1C"); }
+static QColor p_statusWarn()    { return l_statusWarn(); }
+
+Theme::PrintScope::PrintScope()  { ++Theme::instance().m_printDepth; }
+Theme::PrintScope::~PrintScope() { --Theme::instance().m_printDepth; }
+
 // ─── Mode dispatch ───────────────────────────────────────────────────
 #define DISPATCH(NAME) \
     QColor Theme::NAME() const { \
+        if (m_printDepth > 0) return p_##NAME(); \
         return m_mode == Mode::Light ? l_##NAME() : d_##NAME(); \
     }
 
@@ -155,34 +186,35 @@ DISPATCH(statusWarn)
 #undef DISPATCH
 
 QColor Theme::textOnAccent() const {
-    return m_mode == Mode::Light ? QColor("#FBF8EE") : QColor("#0E1116");
+    return (m_printDepth > 0 || m_mode == Mode::Light) ? QColor("#FBF8EE") : QColor("#0E1116");
 }
 
 QColor Theme::plotAxis() const { return textPrimary(); }
 QColor Theme::plotTickLabel() const { return textMuted(); }
 QColor Theme::plotDimLine() const {
+    if (m_printDepth > 0) return p_plotDim();
     return m_mode == Mode::Light ? l_plotDim() : d_plotDim();
 }
 QColor Theme::plotCursorBg() const {
-    return m_mode == Mode::Light ? l_cursorBg() : d_cursorBg();
+    return (m_printDepth > 0 || m_mode == Mode::Light) ? l_cursorBg() : d_cursorBg();
 }
 QColor Theme::plotCursorBorder() const { return accent(); }
 
-QList<QColor> Theme::curvePalette() const {
-    if (m_mode == Mode::Light) {
-        // Saturated, separable on cream paper. Darker than dark-mode
-        // siblings so they punch through a bright background.
-        return {
-            QColor("#B45309"),  // burnt amber (primary)
-            QColor("#0F766E"),  // deep teal
-            QColor("#BE185D"),  // magenta
-            QColor("#4D7C0F"),  // olive green
-            QColor("#0369A1"),  // ocean blue
-            QColor("#B91C1C"),  // brick red
-            QColor("#6D28D9"),  // imperial purple
-            QColor("#C2410C"),  // rust
-        };
-    }
+// Saturated, separable on cream paper. Darker than the dark-mode siblings so
+// they punch through a bright background. Index-aligned with darkCurves().
+static QList<QColor> lightCurves() {
+    return {
+        QColor("#B45309"),  // burnt amber (primary)
+        QColor("#0F766E"),  // deep teal
+        QColor("#BE185D"),  // magenta
+        QColor("#4D7C0F"),  // olive green
+        QColor("#0369A1"),  // ocean blue
+        QColor("#B91C1C"),  // brick red
+        QColor("#6D28D9"),  // imperial purple
+        QColor("#C2410C"),  // rust
+    };
+}
+static QList<QColor> darkCurves() {
     return {
         QColor("#F59E0B"),  // amber
         QColor("#5EEAD4"),  // phosphor cyan
@@ -193,6 +225,22 @@ QList<QColor> Theme::curvePalette() const {
         QColor("#C4B5FD"),  // lavender
         QColor("#FDBA74"),  // burnt orange
     };
+}
+
+QList<QColor> Theme::curvePalette() const {
+    return (m_printDepth > 0 || m_mode == Mode::Light) ? lightCurves() : darkCurves();
+}
+
+QColor Theme::printCurveColor(const QColor &c) {
+    const QList<QColor> dark = darkCurves(), light = lightCurves();
+    for (int i = 0; i < dark.size(); ++i)
+        if (dark[i].rgb() == c.rgb()) return light[i];
+    // A light-palette or hand-picked colour: keep it unless it is too pale to
+    // read as a thin line on white paper.
+    float h = 0, sat = 0, l = 0;
+    c.getHslF(&h, &sat, &l);
+    if (l <= 0.52f) return c;
+    return QColor::fromHslF(h < 0 ? 0.0f : h, sat, 0.40f);
 }
 
 QString Theme::globalStylesheet() const {

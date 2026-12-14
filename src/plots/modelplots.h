@@ -42,8 +42,18 @@ class VoltagePlot : public PlotBase
     Q_OBJECT
 public:
     explicit VoltagePlot(QWidget *parent = nullptr);
+
+    /// Which quantities to draw. Voltage, current and impedance share the plot
+    /// on screen, where one model is highlighted; on paper several models at
+    /// once turn that into a tangle (three curves each, on three axes), so the
+    /// report draws the impedance alone, on the left axis. Voltage and current
+    /// follow from it and the power: V = sqrt(P*Z), I = sqrt(P/Z).
+    enum class Traces { All, Impedance };
+    void setTraces(Traces t) { m_traces = t; update(); }
 protected:
     void paintEvent(QPaintEvent *) override;
+private:
+    Traces m_traces = Traces::All;
 };
 
 /// Cone displacement [mm peak] vs frequency, with Xmax/Xlim reference lines.

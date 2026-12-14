@@ -75,12 +75,33 @@ public:
     QString globalStylesheet() const;
     void    applyToApplication(QApplication *app);
 
+    // ── Print / PDF rendering ───────────────────────────────────
+    /// While a PrintScope is alive every colour accessor returns a paper
+    /// palette — white surfaces, neutral ink, the light-mode curve hues —
+    /// whatever the UI mode is. Nothing is emitted and no stylesheet is
+    /// touched, so it is safe to wrap an offscreen render in one.
+    class PrintScope {
+    public:
+        PrintScope();
+        ~PrintScope();
+        PrintScope(const PrintScope &) = delete;
+        PrintScope &operator=(const PrintScope &) = delete;
+    };
+    bool printing() const { return m_printDepth > 0; }
+
+    /// Paper-safe version of a curve colour. Model colours are picked from
+    /// the palette of the mode that was active at the time, and the dark-mode
+    /// palette is pastel (unreadable on white): those map to their light-mode
+    /// siblings; any other colour is only darkened if it is too pale.
+    static QColor printCurveColor(const QColor &c);
+
 signals:
     void themeChanged();
 
 private:
     Theme();
     Mode m_mode = Mode::Dark;
+    int  m_printDepth = 0;    ///< > 0 while a PrintScope is alive
 };
 
 // Convenience — return CSS hex string for a colour.

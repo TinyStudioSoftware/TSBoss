@@ -147,6 +147,11 @@ target_link_libraries(modeleval_tests PRIVATE Qt6::Core Qt6::Gui)
 target_include_directories(modeleval_tests PRIVATE src)
 add_test(NAME modeleval_tests COMMAND modeleval_tests)
 
+add_executable(reportsummary_tests tests/reportsummary_tests.cpp)
+target_link_libraries(reportsummary_tests PRIVATE Qt6::Core Qt6::Gui)
+target_include_directories(reportsummary_tests PRIVATE src)
+add_test(NAME reportsummary_tests COMMAND reportsummary_tests)
+
 # Cabin-gain environment: correction shape, REW parsing, Helmholtz fit.
 add_executable(cabingain_tests tests/cabingain_tests.cpp)
 target_link_libraries(cabingain_tests PRIVATE Qt6::Core)
@@ -173,8 +178,8 @@ add_test(NAME spinbox_tests COMMAND spinbox_tests)
 
 # Offscreen render smoke test for the plot widgets. Pulls in the widget
 # dependency closure; runs headless via QT_QPA_PLATFORM=offscreen.
-add_executable(plotrender_tests
-    tests/plotrender_tests.cpp
+# The plots and the PDF report need the enclosure widget and what it pulls in.
+set(PLOT_TEST_SOURCES
     src/enclosurewidget.cpp
     src/plots/plotbase.cpp
     src/plots/modelplots.cpp
@@ -188,6 +193,13 @@ add_executable(plotrender_tests
     src/diagrams/diagramview.cpp
     src/diagrams/portdiagram.cpp
 )
+
+add_executable(plotrender_tests tests/plotrender_tests.cpp ${PLOT_TEST_SOURCES})
 target_link_libraries(plotrender_tests PRIVATE Qt6::Widgets Qt6::Sql Qt6::PrintSupport)
 target_include_directories(plotrender_tests PRIVATE src)
 add_test(NAME plotrender_tests COMMAND plotrender_tests)
+
+add_executable(pdfreport_tests tests/pdfreport_tests.cpp ${PLOT_TEST_SOURCES})
+target_link_libraries(pdfreport_tests PRIVATE Qt6::Widgets Qt6::Sql Qt6::PrintSupport)
+target_include_directories(pdfreport_tests PRIVATE src)
+add_test(NAME pdfreport_tests COMMAND pdfreport_tests)

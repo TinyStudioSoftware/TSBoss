@@ -25,12 +25,23 @@ public:
     void resetYRange();
     void setPower(double watts);
     void setPerDriverMode(bool on);
+    /// Print rendering (PDF report): every model is drawn at full strength —
+    /// there is no "active" model on paper — and the in-plot legend is left
+    /// out, because the report carries its own colour key and captions.
+    void setPrintMode(bool on);
 
 protected:
     /// minHeight: minimum widget height; defaultPower: initial applied power [W].
     explicit PlotBase(int minHeight, double defaultPower, QWidget *parent = nullptr);
 
     double modelPower(const BoxModel &m) const;
+    bool   printMode() const { return m_printMode; }
+    /// True when model i is drawn emphasised: the active one on screen, all
+    /// of them in print mode.
+    bool   emphasised(int i) const { return m_printMode || i == m_activeIdx; }
+    /// Curve stroke width: several full-strength curves on paper need a
+    /// lighter line than one highlighted curve on screen.
+    double lw(double w) const { return m_printMode ? w * 0.7 : w; }
 
     void mouseMoveEvent(QMouseEvent *e) override;
     void leaveEvent(QEvent *) override;
@@ -39,6 +50,7 @@ protected:
     int                   m_activeIdx     = -1;
     double                m_power         = 1.0;
     bool                  m_perDriverMode = false;
+    bool                  m_printMode     = false;
     double                m_cursorFreq    = -1.0;
     std::optional<double> m_yMin, m_yMax;
 };

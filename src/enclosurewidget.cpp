@@ -5,6 +5,7 @@
 #include "bandpassphysics.h"
 #include "bandpassalign.h"
 #include "linephysics.h"
+#include "effectivemodel.h"
 #include "tscalculator.h"
 #include "diagrams/portdiagram.h"
 #include "noscrollspinbox.h"
@@ -64,29 +65,9 @@ using namespace pp;
 static constexpr double SPL_REF_DB = 112.02;
 
 
-// ─────────────────────────────────────────────────────────────────
-//  Added-mass transform — bake an addedMass_g value into the bare
-//  T/S so the rest of the simulation can stay mass-agnostic.
-//  Cms / Re / BL / Sd / Vas are unchanged.  Idempotent: returns a
-//  copy with addedMass_g cleared so applying twice is a no-op.
-// ─────────────────────────────────────────────────────────────────
-static BoxModel withEffectiveMass(BoxModel m)
-{
-    if (m.addedMass_g <= 0.0 || m.mms_g <= 0.0) {
-        m.addedMass_g = 0.0;
-        return m;
-    }
-    const double r    = (m.mms_g + m.addedMass_g) / m.mms_g;   // > 1
-    const double sr   = std::sqrt(r);
-    if (m.fs  > 0) m.fs  /= sr;
-    if (m.Qms > 0) m.Qms *= sr;
-    if (m.Qes > 0) m.Qes *= sr;
-    m.mms_g += m.addedMass_g;
-    if (m.Qms > 0 && m.Qes > 0)
-        m.Qts = (m.Qms * m.Qes) / (m.Qms + m.Qes);
-    m.addedMass_g = 0.0;
-    return m;
-}
+// Added-mass and mounting transforms live in effectivemodel.h so the PDF
+// report simulates exactly the same driver as the on-screen plots.
+using effmodel::withEffectiveMass;
 
 // ─────────────────────────────────────────────────────────────────
 //  Ported-box numerical simulation helpers
@@ -4119,14 +4100,8 @@ void EnclosureWidget::updatePlot()
     // isobaric pairs.
     QList<BoxModel> eff;
     eff.reserve(m_models.size());
-    for (const auto &m : m_models) {
-        BoxModel mm = mounting::withMounting(withEffectiveMass(m));
-        // Preserve precomputed result fields populated by recalculate()
-        mm.alpha = m.alpha; mm.Fc = m.Fc; mm.Qtc = m.Qtc;
-        mm.f3 = m.f3; mm.eta = m.eta; mm.spl = m.spl;
-        mm.portF2H = m.portF2H;
-        eff.append(mm);
-    }
+    for (const auto &m : m_models)
+        eff.append(effmodel::simulated(m));
     // Filter out models the user has hidden via the model list.
     // Visibility is per-EnclosureWidget state — the plots never see
     // the flag, so their existing index logic (cursor, legend, active
@@ -4430,6 +4405,18 @@ void EnclosureWidget::onExportPdf()
         opts.selectedIndices.append(i);
     opts.appliedPower   = m_splPower ? m_splPower->value() : 1.0;
     opts.perDriverMode  = m_perDriverPower && m_perDriverPower->isChecked();
+    // Mirror what is on screen: the in-cabin correction selected on the SPL
+    // tab (combo: 0 = Off, 1..n = environments, last = Manage…) and any
+    // fixed Y-axis ranges.
+    if (m_cabinCombo) {
+        const auto envs = loadCabinEnvs();
+        const int sel = m_cabinCombo->currentIndex();
+        if (sel >= 1 && sel <= envs.size()) {
+            opts.cabin     = envs[sel - 1].env;
+            opts.cabinName = envs[sel - 1].name;
+        }
+    }
+    opts.ranges = m_plotRanges;
 
     PdfReport::exportToFile(this, m_models, opts, m_db);
 }

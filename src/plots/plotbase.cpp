@@ -33,6 +33,7 @@ void PlotBase::setYRange(double min, double max) { m_yMin = min; m_yMax = max; u
 void PlotBase::resetYRange()                     { m_yMin.reset(); m_yMax.reset(); update(); }
 void PlotBase::setPower(double watts)            { m_power = watts; update(); }
 void PlotBase::setPerDriverMode(bool on)         { m_perDriverMode = on; update(); }
+void PlotBase::setPrintMode(bool on)             { m_printMode = on; update(); }
 
 double PlotBase::modelPower(const BoxModel &m) const
 {
