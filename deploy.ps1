@@ -4,7 +4,8 @@
 # Qt on PATH. For everyday testing of your own changes, use .\run.ps1 instead
 # (it runs build-win directly and is much faster — no DLL bundling).
 #
-# Closes any running TSBoss first (a running .exe can't be rebuilt/overwritten).
+# Closes TSBoss first if it is running from build-win\ or deploy\ (a running
+# .exe can't be rebuilt/overwritten). An installed TSBoss is left open.
 
 $ErrorActionPreference = 'Stop'
 
@@ -22,10 +23,15 @@ $WinDeploy = Join-Path $QtBin 'windeployqt6.exe'
 $ToolBins = @('C:\Qt\Tools\CMake_64\bin', 'C:\Qt\Tools\Ninja', 'C:\Qt\Tools\mingw1310_64\bin')
 $env:PATH = (@($ToolBins | Where-Object { Test-Path $_ }) + $env:PATH) -join ';'
 
-# 1. Close any running instance (so the build can relink and deploy exe is free)
-$running = Get-Process TSBoss -ErrorAction SilentlyContinue
+# 1. Close the two exes this script writes, if they are running (so the build
+# can relink and the deploy exe can be overwritten). Any other TSBoss — an
+# installed copy, say — does not get in the way, and force-closing it would
+# throw away unsaved work for nothing.
+$ours = @($BuildExe, $DeployExe)
+$running = @(Get-Process TSBoss -ErrorAction SilentlyContinue |
+             Where-Object { $_.Path -and ($ours -contains $_.Path) })
 if ($running) {
-    Write-Host 'Closing running TSBoss...' -ForegroundColor Yellow
+    Write-Host 'Closing running build/deploy copy of TSBoss...' -ForegroundColor Yellow
     $running | Stop-Process -Force
     $running | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue
 }
