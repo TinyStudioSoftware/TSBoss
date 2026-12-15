@@ -9,15 +9,29 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
+#include <QSettings>
 #include <QVector>
 #include <cmath>
 
 using namespace pp;
+using axisscale::Kind;
 
 // ════════════════════════════════════════════════════════════════════
 //  ResponsePlot – multi-curve
 // ════════════════════════════════════════════════════════════════════
 ResponsePlot::ResponsePlot(QWidget *parent) : PlotBase(300, 1.0, parent) {}
+
+// Peak output of a bandpass box over the whole band. Its curve is drawn
+// relative to this, so it must not depend on the frequency range on show.
+static double bandpassPeakRaw(const BoxModel &m, double power)
+{
+    constexpr int N = 500;
+    const double lo = std::log10(F_MIN), hi = std::log10(F_MAX);
+    double peak = 0.0;
+    for (int i = 0; i <= N; ++i)
+        peak = std::max(peak, bandpassSplRaw(m, std::pow(10.0, lo + (hi - lo)*i/double(N)), power));
+    return peak;
+}
 
 void ResponsePlot::setCabinEnv(const std::optional<cabingain::CabinEnv> &env)
 {
@@ -43,12 +57,13 @@ void ResponsePlot::paintEvent(QPaintEvent *)
 
     const int ml = 58, mr = 16, mt = 16, mb = 42;
     const QRectF area(ml, mt, width() - ml - mr, height() - mt - mb);
+    beginArea(p, area);
     p.fillRect(area, CLR_PLOT_BG());
 
     // Determine Y range by scanning the actual curve data for every model
     constexpr int SPL_SCAN = 300;
-    const double lfMin = std::log10(F_MIN);
-    const double lfMax = std::log10(F_MAX);
+    const double lfMin = std::log10(freqLo());
+    const double lfMax = std::log10(freqHi());
 
     double yMax = -1e9, yMin = 1e9;
     bool anyValid = false;
@@ -70,11 +85,7 @@ void ResponsePlot::paintEvent(QPaintEvent *)
         } else if (isBandpass(m)) {
             const bool bp6 = isBP6(m);
             if (bp6 ? !hasBP6Data(m) : !hasBP4Data(m)) continue;
-            double ref = 0.0;
-            for (int i = 0; i <= SPL_SCAN; ++i) {
-                const double f = std::pow(10.0, lfMin + (lfMax - lfMin)*i/double(SPL_SCAN));
-                ref = std::max(ref, bandpassSplRaw(m, f, mp));
-            }
+            const double ref = bandpassPeakRaw(m, mp);
             if (ref <= 0) continue;
             const double peakDb = (m.peakSpl > 0) ? m.peakSpl : 100.0;
             for (int i = 0; i <= SPL_SCAN; ++i) {
@@ -138,6 +149,8 @@ void ResponsePlot::paintEvent(QPaintEvent *)
         m_autoYMax = wantMax; m_autoYMin = wantMin;
         yMax = wantMax; yMin = wantMin;
     }
+    setShown(AxisId::Y, yMin, yMax, Kind::Level);
+    const QVector<double> yTicks = axisscale::ticks(yMin, yMax, axisscale::levelStep(yMax - yMin));
 
     auto xPx = [&](double f) {
         return area.left() + area.width() * (std::log10(f) - lfMin) / (lfMax - lfMin);
@@ -149,21 +162,20 @@ void ResponsePlot::paintEvent(QPaintEvent *)
     // Grid
     QFont small; small.setPointSize(8); p.setFont(small);
     p.setPen(QPen(CLR_GRID(), 1.0));
-    const double gFreqs[] = { 20, 30, 50, 70, 100, 200, 300, 500, 700, 1000 };
+    const QVector<double> gFreqs = gridFreqs();
     for (double f : gFreqs)
         p.drawLine(QPointF(xPx(f), area.top()), QPointF(xPx(f), area.bottom()));
-    for (double db = yMin; db <= yMax + 0.01; db += 5.0)
+    for (double db : yTicks)
         p.drawLine(QPointF(area.left(), yPx(db)), QPointF(area.right(), yPx(db)));
 
     // Axis labels
-    p.setPen(CLR_GREY());
+    p.setPen(axisInk(AxisId::Freq, CLR_GREY()));
     for (double f : gFreqs) {
-        QString lbl = (f >= 1000.0) ? QString("%1k").arg(f/1000.0,0,'f',0)
-                                    : QString::number(int(f));
         p.drawText(QRectF(xPx(f) - 20, area.bottom() + 2, 40, 14),
-                   Qt::AlignHCenter, lbl);
+                   Qt::AlignHCenter, freqLabel(f));
     }
-    for (double db = yMin; db <= yMax + 0.01; db += 5.0)
+    p.setPen(axisInk(AxisId::Y, CLR_GREY()));
+    for (double db : yTicks)
         p.drawText(QRectF(0, yPx(db) - 8, area.left() - 4, 16),
                    Qt::AlignRight | Qt::AlignVCenter,
                    QString::number(int(db)));
@@ -250,11 +262,7 @@ void ResponsePlot::paintEvent(QPaintEvent *)
             const double mp = modelPower(m);
             if (bp6 ? !hasBP6Data(m) : !hasBP4Data(m)) return;
             // Find raw peak; normalise so peak == m.peakSpl
-            double ref = 0.0;
-            for (int i = 0; i <= N; ++i) {
-                const double f = std::pow(10.0, lfMin + (lfMax-lfMin)*i/double(N));
-                ref = std::max(ref, bandpassSplRaw(m, f, mp));
-            }
+            const double ref = bandpassPeakRaw(m, mp);
             if (ref <= 0) return;
             const double peakDb = (m.peakSpl > 0) ? m.peakSpl : 100.0;
             auto buildBPath = [&](auto rawFn) -> QPainterPath {
@@ -368,6 +376,83 @@ void ResponsePlot::paintEvent(QPaintEvent *)
     p.setClipping(false);
 
 
+    // Key frequency markers for active model
+    if (m_activeIdx >= 0 && m_activeIdx < m_models.size()) {
+        const auto &am = m_models[m_activeIdx];
+        // Fc marker (sealed) or fb marker (vented)
+        const double markerFreq = isVented(am) ? am.fb : am.Fc;
+        const QString markerLabel = isVented(am)
+            ? QString("fb = %1 Hz").arg(am.fb,0,'f',1)
+            : isBandpass(am)
+            ? QString("front fb = %1 Hz").arg(am.Fc,0,'f',1)
+            : isTL(am)
+            ? QString("f¼ = %1 Hz").arg(am.Fc,0,'f',1)
+            : QString("Fc = %1 Hz").arg(am.Fc,0,'f',1);
+        if (markerFreq > freqLo() && markerFreq < freqHi()) {
+            const double x = xPx(markerFreq);
+            QColor fc_clr = am.color; fc_clr.setAlpha(180);
+            p.setPen(QPen(fc_clr, 1.2, Qt::DashLine));
+            p.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
+            drawMarkerLabel(p, area, x, area.top() + 4, fc_clr, markerLabel);
+        }
+        if (am.f3 > freqLo() && am.f3 < freqHi()) {
+            const double x = xPx(am.f3);
+            QColor f3_clr = am.color; f3_clr.setAlpha(140);
+            p.setPen(QPen(f3_clr, 1.2, Qt::DashLine));
+            p.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
+            drawMarkerLabel(p, area, x, area.top() + 22, f3_clr,
+                            QString("f₋₃ = %1 Hz").arg(am.f3,0,'f',1));
+        }
+        if (isVented(am) && am.portF2H > freqLo() && am.portF2H < freqHi()) {
+            const double x = xPx(am.portF2H);
+            QColor h2_clr = am.color; h2_clr.setAlpha(110);
+            p.setPen(QPen(h2_clr, 1.0, Qt::DotLine));
+            p.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
+            drawMarkerLabel(p, area, x, area.bottom() - 22, h2_clr,
+                            QString("port pipe %1 Hz").arg(am.portF2H, 0, 'f', 0));
+        }
+        // Reference level: rated SPL, or the passband peak of a bandpass box.
+        const double refSpl = isBandpass(am) ? am.peakSpl : am.spl;
+        if (refSpl > 0) {
+            QFont sf; sf.setPointSize(7); p.setFont(sf);
+            QColor lnClr = am.color; lnClr.setAlpha(110);
+            const double mp = modelPower(am);
+            const double pwrOffset = mp > 0.0 ? 10.0 * std::log10(mp) : 0.0;
+
+            // +3 dB line
+            const double yp3 = refSpl + pwrOffset + 3.0;
+            if (yp3 >= yMin && yp3 <= yMax) {
+                p.setPen(QPen(lnClr, 1.0, Qt::DashLine));
+                p.drawLine(QPointF(area.left(), yPx(yp3)),
+                           QPointF(area.right(), yPx(yp3)));
+                p.setPen(lnClr);
+                p.drawText(QRectF(area.right() - 42, yPx(yp3) - 13, 40, 12),
+                           Qt::AlignRight | Qt::AlignVCenter, "+3 dB");
+            }
+
+            // Reference (0 dB = rated SPL, or the bandpass peak)
+            const double yRef = refSpl + pwrOffset;
+            if (yRef >= yMin && yRef <= yMax) {
+                p.setPen(QPen(CLR_GREY_LT(), 1.0, Qt::DashLine));
+                p.drawLine(QPointF(area.left(), yPx(yRef)), QPointF(area.right(), yPx(yRef)));
+                p.setPen(CLR_GREY());
+                p.drawText(QRectF(area.right() - 42, yPx(yRef) - 13, 40, 12),
+                           Qt::AlignRight | Qt::AlignVCenter, isBandpass(am) ? "peak" : "ref");
+            }
+
+            // −3 dB line
+            const double ym3 = refSpl + pwrOffset - 3.0;
+            if (ym3 >= yMin && ym3 <= yMax) {
+                p.setPen(QPen(lnClr, 1.0, Qt::DashLine));
+                p.drawLine(QPointF(area.left(), yPx(ym3)),
+                           QPointF(area.right(), yPx(ym3)));
+                p.setPen(lnClr);
+                p.drawText(QRectF(area.right() - 42, yPx(ym3) + 2, 40, 12),
+                           Qt::AlignRight | Qt::AlignVCenter, "−3 dB");
+            }
+        }
+    }
+
     // Legend (top-right of plot area)
     {
         QVector<LegendEntry> leg;
@@ -403,77 +488,6 @@ void ResponsePlot::paintEvent(QPaintEvent *)
                             .arg(m_cabin->gain, 0, 'f', 0),
                         Qt::DotLine, true, true});
         if (!printMode()) drawLegend(p, area, leg);
-    }
-
-    // Key frequency markers for active model
-    if (m_activeIdx >= 0 && m_activeIdx < m_models.size()) {
-        const auto &am = m_models[m_activeIdx];
-        // Fc marker (sealed) or fb marker (vented)
-        const double markerFreq = isVented(am) ? am.fb : am.Fc;
-        const QString markerLabel = isVented(am)
-            ? QString("fb = %1 Hz").arg(am.fb,0,'f',1)
-            : isTL(am)
-            ? QString("f¼ = %1 Hz").arg(am.Fc,0,'f',1)
-            : QString("Fc = %1 Hz").arg(am.Fc,0,'f',1);
-        if (markerFreq > F_MIN && markerFreq < F_MAX) {
-            const double x = xPx(markerFreq);
-            QColor fc_clr = am.color; fc_clr.setAlpha(180);
-            p.setPen(QPen(fc_clr, 1.2, Qt::DashLine));
-            p.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
-            drawMarkerLabel(p, area, x, area.top() + 4, fc_clr, markerLabel);
-        }
-        if (am.f3 > F_MIN && am.f3 < F_MAX) {
-            const double x = xPx(am.f3);
-            QColor f3_clr = am.color; f3_clr.setAlpha(140);
-            p.setPen(QPen(f3_clr, 1.2, Qt::DashLine));
-            p.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
-            drawMarkerLabel(p, area, x, area.top() + 22, f3_clr,
-                            QString("f₋₃ = %1 Hz").arg(am.f3,0,'f',1));
-        }
-        if (isVented(am) && am.portF2H > F_MIN && am.portF2H < F_MAX) {
-            const double x = xPx(am.portF2H);
-            QColor h2_clr = am.color; h2_clr.setAlpha(110);
-            p.setPen(QPen(h2_clr, 1.0, Qt::DotLine));
-            p.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
-            drawMarkerLabel(p, area, x, area.top() + 40, h2_clr,
-                            QString("f₂H = %1 Hz").arg(am.portF2H, 0, 'f', 1));
-        }
-        if (am.spl > 0) {
-            QFont sf; sf.setPointSize(7); p.setFont(sf);
-            QColor lnClr = am.color; lnClr.setAlpha(110);
-            const double mp = modelPower(am);
-            const double pwrOffset = mp > 0.0 ? 10.0 * std::log10(mp) : 0.0;
-
-            // +3 dB line
-            const double yp3 = am.spl + pwrOffset + 3.0;
-            if (yp3 >= yMin && yp3 <= yMax) {
-                p.setPen(QPen(lnClr, 1.0, Qt::DashLine));
-                p.drawLine(QPointF(area.left(), yPx(yp3)),
-                           QPointF(area.right(), yPx(yp3)));
-                p.setPen(lnClr);
-                p.drawText(QRectF(area.right() - 42, yPx(yp3) - 13, 40, 12),
-                           Qt::AlignRight | Qt::AlignVCenter, "+3 dB");
-            }
-
-            // Reference (0 dB = rated SPL)
-            p.setPen(QPen(CLR_GREY_LT(), 1.0, Qt::DashLine));
-            p.drawLine(QPointF(area.left(), yPx(am.spl + pwrOffset)),
-                       QPointF(area.right(), yPx(am.spl + pwrOffset)));
-            p.setPen(CLR_GREY());
-            p.drawText(QRectF(area.right() - 42, yPx(am.spl + pwrOffset) - 13, 40, 12),
-                       Qt::AlignRight | Qt::AlignVCenter, "ref");
-
-            // −3 dB line
-            const double ym3 = am.spl + pwrOffset - 3.0;
-            if (ym3 >= yMin && ym3 <= yMax) {
-                p.setPen(QPen(lnClr, 1.0, Qt::DashLine));
-                p.drawLine(QPointF(area.left(), yPx(ym3)),
-                           QPointF(area.right(), yPx(ym3)));
-                p.setPen(lnClr);
-                p.drawText(QRectF(area.right() - 42, yPx(ym3) + 2, 40, 12),
-                           Qt::AlignRight | Qt::AlignVCenter, "−3 dB");
-            }
-        }
     }
 
     // Cursor overlay
@@ -535,6 +549,13 @@ void ResponsePlot::paintEvent(QPaintEvent *)
                     entries.append({cc, false, dual ? "  driver 2" : "  open end",
                                     yPx(dbE), QString("%1 dB").arg(dbE, 0, 'f', 1)});
                 }
+            } else if (isBandpass(m)) {
+                if ((isBP6(m) ? !hasBP6Data(m) : !hasBP4Data(m)) || m.peakSpl <= 0) continue;
+                const double ref = bandpassPeakRaw(m, mp), raw = bandpassSplRaw(m, cf, mp);
+                if (ref <= 0 || raw <= 0) continue;
+                const double db = m.peakSpl + pwrOffset + hpfDb(m, cf) + 20.0*std::log10(raw / ref);
+                entries.append({m.color, active, m.name,
+                                yPx(db), QString("%1 dB").arg(db, 0, 'f', 1)});
             } else {
                 if (m.Fc <= 0 || m.Qtc <= 0 || m.spl <= 0) continue;
                 const double x   = cf / m.Fc;
@@ -565,6 +586,7 @@ void GroupDelayPlot::paintEvent(QPaintEvent *)
 
     const int ml = 58, mr = 16, mt = 16, mb = 42;
     const QRectF area(ml, mt, width()-ml-mr, height()-mt-mb);
+    beginArea(p, area);
     p.fillRect(area, CLR_PLOT_BG());
 
     // Y range: scan the full frequency range to find the true peak group delay
@@ -619,30 +641,32 @@ void GroupDelayPlot::paintEvent(QPaintEvent *)
         niceStep = std::ceil(rawStep / mag) * mag;
         yMax = std::ceil(yMax / niceStep) * niceStep;
     }
+    setShown(AxisId::Y, yMin, yMax, Kind::ZeroBased);
+    const QVector<double> yTicks = axisscale::ticks(yMin, yMax, niceStep);
 
-    const double lfMin = std::log10(F_MIN);
-    const double lfMax = std::log10(F_MAX);
+    const double lfMin = std::log10(freqLo());
+    const double lfMax = std::log10(freqHi());
     auto xPx = [&](double f)  { return area.left() + area.width()*(std::log10(f)-lfMin)/(lfMax-lfMin); };
     auto yPx = [&](double ms) { return area.top()  + area.height()*(yMax-ms)/(yMax-yMin); };
 
     // Grid
     QFont small; small.setPointSize(8); p.setFont(small);
     p.setPen(QPen(CLR_GRID(), 1.0));
-    const double gFreqs[] = {20,30,50,70,100,200,300,500,700,1000};
+    const QVector<double> gFreqs = gridFreqs();
     for (double f : gFreqs)
         p.drawLine(QPointF(xPx(f), area.top()), QPointF(xPx(f), area.bottom()));
-    for (double ms = 0; ms <= yMax+0.01; ms += niceStep)
+    for (double ms : yTicks)
         p.drawLine(QPointF(area.left(), yPx(ms)), QPointF(area.right(), yPx(ms)));
 
     // Axis labels
-    p.setPen(CLR_GREY());
+    p.setPen(axisInk(AxisId::Freq, CLR_GREY()));
     for (double f : gFreqs) {
-        QString lbl = f>=1000 ? QString("%1k").arg(f/1000,0,'f',0) : QString::number(int(f));
-        p.drawText(QRectF(xPx(f)-20, area.bottom()+2, 40, 14), Qt::AlignHCenter, lbl);
+        p.drawText(QRectF(xPx(f)-20, area.bottom()+2, 40, 14), Qt::AlignHCenter, freqLabel(f));
     }
-    for (double ms = 0; ms <= yMax+0.01; ms += niceStep)
+    p.setPen(axisInk(AxisId::Y, CLR_GREY()));
+    for (double ms : yTicks)
         p.drawText(QRectF(0, yPx(ms)-8, area.left()-4, 16),
-                   Qt::AlignRight|Qt::AlignVCenter, QString::number(int(ms)));
+                   Qt::AlignRight|Qt::AlignVCenter, QString::number(ms, 'f', niceStep < 1.0 ? 1 : 0));
 
     // Axis titles
     p.setPen(CLR_GREY_DK());
@@ -789,10 +813,11 @@ void VoltagePlot::paintEvent(QPaintEvent *)
     const bool onlyZ = m_traces == Traces::Impedance;
     const int ml = 58, mr = onlyZ ? 16 : 88, mt = 16, mb = 42;
     const QRectF area(ml, mt, width()-ml-mr, height()-mt-mb);
+    beginArea(p, area);
     p.fillRect(area, CLR_PLOT_BG());
 
-    const double lfMin = std::log10(F_MIN);
-    const double lfMax = std::log10(F_MAX);
+    const double lfMin = std::log10(freqLo());
+    const double lfMax = std::log10(freqHi());
 
     // The curves show what ONE amp delivers. In Separate mode each driver runs
     // on its own amp, so that is 1/N of the total power; the impedance is
@@ -833,14 +858,22 @@ void VoltagePlot::paintEvent(QPaintEvent *)
     iMax = std::ceil(iMax * 1.1 * 4.0) / 4.0;  // round to 0.25 A
     if (iMax < 0.5) iMax = 0.5;
     zMax = std::ceil(zMax * 1.1 / 5.0) * 5.0;  // round to 5 Ω
+    if (m_y2) { iMin = m_y2->lo; iMax = m_y2->hi; }
+    double zMin = 0.0;
+    if (m_y3) { zMin = m_y3->lo; zMax = m_y3->hi; }
     // Impedance alone is read on the left axis: give it that axis' range, so
     // yPx() and zPx() coincide and the grid below is in ohms.
-    if (onlyZ) { yMin = 0.0; yMax = zMax; }
+    if (onlyZ) { yMin = zMin; yMax = zMax; }
+    setShown(AxisId::Y, yMin, yMax, Kind::ZeroBased);
+    if (!onlyZ) {
+        setShown(AxisId::Y2, iMin, iMax, Kind::ZeroBased);
+        setShown(AxisId::Y3, zMin, zMax, Kind::ZeroBased);
+    }
 
     auto xPx = [&](double f) { return area.left() + area.width()*(std::log10(f)-lfMin)/(lfMax-lfMin); };
     auto yPx = [&](double v) { return area.top()  + area.height()*(yMax-v)/(yMax-yMin); };
     auto iPx = [&](double i) { return area.top()  + area.height()*(iMax-i)/(iMax-iMin); };
-    auto zPx = [&](double z) { return area.top()  + area.height()*(zMax-z)/zMax; };
+    auto zPx = [&](double z) { return area.top()  + area.height()*(zMax-z)/(zMax-zMin); };
 
     auto fmtI = [](double a) -> QString {
         return a < 1.0 ? QString::number(a, 'f', 2)
@@ -851,29 +884,32 @@ void VoltagePlot::paintEvent(QPaintEvent *)
     // Grid
     QFont small; small.setPointSize(8); p.setFont(small);
     p.setPen(QPen(CLR_GRID(), 1.0));
-    const double gFreqs[] = {20,30,50,70,100,200,300,500,700,1000};
+    const QVector<double> gFreqs = gridFreqs();
     for (double f : gFreqs)
         p.drawLine(QPointF(xPx(f), area.top()), QPointF(xPx(f), area.bottom()));
-    const double yStep = (onlyZ && yMax > 100) ? 25.0
-                       : yMax > 50 ? 10.0 : yMax > 20 ? 5.0 : 2.0;
-    for (double v = 0; v <= yMax+0.01; v += yStep)
+    const double yStep = yMax > 200 ? axisscale::niceStep(yMax, 10)
+                       : (onlyZ && yMax > 100) ? 25.0
+                       : yMax > 50 ? 10.0 : yMax > 20 ? 5.0 : yMax > 5 ? 2.0 : 1.0;
+    const QVector<double> yTicks = axisscale::ticks(yMin, yMax, yStep);
+    for (double v : yTicks)
         p.drawLine(QPointF(area.left(), yPx(v)), QPointF(area.right(), yPx(v)));
 
     // Left axis labels — Voltage
-    p.setPen(CLR_GREY());
+    p.setPen(axisInk(AxisId::Freq, CLR_GREY()));
     for (double f : gFreqs) {
-        QString lbl = f>=1000 ? QString("%1k").arg(f/1000,0,'f',0) : QString::number(int(f));
-        p.drawText(QRectF(xPx(f)-20, area.bottom()+2, 40, 14), Qt::AlignHCenter, lbl);
+        p.drawText(QRectF(xPx(f)-20, area.bottom()+2, 40, 14), Qt::AlignHCenter, freqLabel(f));
     }
-    for (double v = 0; v <= yMax+0.01; v += yStep)
+    p.setPen(axisInk(AxisId::Y, CLR_GREY()));
+    for (double v : yTicks)
         p.drawText(QRectF(0, yPx(v)-8, area.left()-4, 16),
                    Qt::AlignRight|Qt::AlignVCenter, QString::number(int(v)));
 
     if (!onlyZ) {
         // Inner right scale — Current (A) at convenient tick steps.
-        const double iStep = iMax > 20 ? 5.0 : iMax > 8 ? 2.0 : iMax > 4 ? 1.0
+        const double iStep = iMax > 50 ? 10.0 : iMax > 20 ? 5.0 : iMax > 8 ? 2.0 : iMax > 4 ? 1.0
                            : iMax > 2 ? 0.5 : iMax > 1 ? 0.25 : 0.1;
-        for (double a = 0; a <= iMax + 1e-6; a += iStep) {
+        p.setPen(axisInk(AxisId::Y2, CLR_GREY()));
+        for (double a : axisscale::ticks(iMin, iMax, iStep)) {
             p.drawText(QRectF(area.right()+4, iPx(a)-8, 26, 16),
                        Qt::AlignLeft|Qt::AlignVCenter, fmtI(a));
         }
@@ -881,8 +917,8 @@ void VoltagePlot::paintEvent(QPaintEvent *)
         // Outer right scale — Impedance (Ω), read against the dotted curves.
         const double zStep = zMax > 100 ? 25.0 : zMax > 50 ? 10.0
                            : zMax > 20  ?  5.0 : 2.0;
-        p.setPen(CLR_GREY_LT());
-        for (double z = 0; z <= zMax + 1e-6; z += zStep) {
+        p.setPen(axisInk(AxisId::Y3, CLR_GREY()));
+        for (double z : axisscale::ticks(zMin, zMax, zStep)) {
             p.drawText(QRectF(area.right()+34, zPx(z)-8, 24, 16),
                        Qt::AlignLeft|Qt::AlignVCenter, QString::number(int(z)));
         }
@@ -1063,10 +1099,11 @@ void ExcursionPlot::paintEvent(QPaintEvent *)
 
     const int ml = 58, mr = 16, mt = 16, mb = 42;
     const QRectF area(ml, mt, width()-ml-mr, height()-mt-mb);
+    beginArea(p, area);
     p.fillRect(area, CLR_PLOT_BG());
 
-    const double lfMin = std::log10(F_MIN);
-    const double lfMax = std::log10(F_MAX);
+    const double lfMin = std::log10(freqLo());
+    const double lfMax = std::log10(freqHi());
 
     // Y range: scan all models
     double yMax = 1.0;
@@ -1098,6 +1135,8 @@ void ExcursionPlot::paintEvent(QPaintEvent *)
         niceStep = std::ceil(rawStep / mag) * mag;
         yMax = std::ceil(yMax / niceStep) * niceStep;
     }
+    setShown(AxisId::Y, yMin, yMax, Kind::ZeroBased);
+    const QVector<double> yTicks = axisscale::ticks(yMin, yMax, niceStep);
 
     auto xPx = [&](double f) { return area.left() + area.width()*(std::log10(f)-lfMin)/(lfMax-lfMin); };
     auto yPx = [&](double x) { return area.top()  + area.height()*(yMax-x)/(yMax-yMin); };
@@ -1105,21 +1144,21 @@ void ExcursionPlot::paintEvent(QPaintEvent *)
     // Grid
     QFont small; small.setPointSize(8); p.setFont(small);
     p.setPen(QPen(CLR_GRID(), 1.0));
-    const double gFreqs[] = {20,30,50,70,100,200,300,500,700,1000};
+    const QVector<double> gFreqs = gridFreqs();
     for (double f : gFreqs)
         p.drawLine(QPointF(xPx(f), area.top()), QPointF(xPx(f), area.bottom()));
-    for (double v = 0; v <= yMax+1e-9; v += niceStep)
+    for (double v : yTicks)
         p.drawLine(QPointF(area.left(), yPx(v)), QPointF(area.right(), yPx(v)));
 
     // Axis labels
-    p.setPen(CLR_GREY());
+    p.setPen(axisInk(AxisId::Freq, CLR_GREY()));
     for (double f : gFreqs) {
-        QString lbl = f>=1000 ? QString("%1k").arg(f/1000,0,'f',0) : QString::number(int(f));
-        p.drawText(QRectF(xPx(f)-20, area.bottom()+2, 40, 14), Qt::AlignHCenter, lbl);
+        p.drawText(QRectF(xPx(f)-20, area.bottom()+2, 40, 14), Qt::AlignHCenter, freqLabel(f));
     }
     // Y label: show 1 decimal if step < 1, else integer
     const bool showDec = niceStep < 1.0;
-    for (double v = 0; v <= yMax+1e-9; v += niceStep) {
+    p.setPen(axisInk(AxisId::Y, CLR_GREY()));
+    for (double v : yTicks) {
         const QString lbl = showDec ? QString::number(v, 'f', 1) : QString::number(int(std::round(v)));
         p.drawText(QRectF(0, yPx(v)-8, area.left()-4, 16),
                    Qt::AlignRight|Qt::AlignVCenter, lbl);
@@ -1297,10 +1336,11 @@ void PortVelocityPlot::paintEvent(QPaintEvent *)
 
     const int ml = 58, mr = 16, mt = 16, mb = 42;
     const QRectF area(ml, mt, width()-ml-mr, height()-mt-mb);
+    beginArea(p, area);
     p.fillRect(area, CLR_PLOT_BG());
 
-    const double lfMin = std::log10(F_MIN);
-    const double lfMax = std::log10(F_MAX);
+    const double lfMin = std::log10(freqLo());
+    const double lfMax = std::log10(freqHi());
 
     // Y range: scan all curves
     QVector<PVCurve> curves;
@@ -1334,6 +1374,8 @@ void PortVelocityPlot::paintEvent(QPaintEvent *)
         niceStep = std::ceil(rawStep / mag) * mag;
         yMax = std::ceil(yMax / niceStep) * niceStep;
     }
+    setShown(AxisId::Y, yMin, yMax, Kind::ZeroBased);
+    const QVector<double> yTicks = axisscale::ticks(yMin, yMax, niceStep);
 
     auto xPx = [&](double f) { return area.left() + area.width()*(std::log10(f)-lfMin)/(lfMax-lfMin); };
     auto yPx = [&](double v) { return area.top()  + area.height()*(yMax-v)/(yMax-yMin); };
@@ -1341,20 +1383,20 @@ void PortVelocityPlot::paintEvent(QPaintEvent *)
     // Grid
     QFont small; small.setPointSize(8); p.setFont(small);
     p.setPen(QPen(CLR_GRID(), 1.0));
-    const double gFreqs[] = {20,30,50,70,100,200,300,500,700,1000};
+    const QVector<double> gFreqs = gridFreqs();
     for (double f : gFreqs)
         p.drawLine(QPointF(xPx(f), area.top()), QPointF(xPx(f), area.bottom()));
     const bool showDec = niceStep < 1.0;
-    for (double v = yMin; v <= yMax+1e-9; v += niceStep)
+    for (double v : yTicks)
         p.drawLine(QPointF(area.left(), yPx(v)), QPointF(area.right(), yPx(v)));
 
     // Axis labels
-    p.setPen(CLR_GREY());
+    p.setPen(axisInk(AxisId::Freq, CLR_GREY()));
     for (double f : gFreqs) {
-        QString lbl = f>=1000 ? QString("%1k").arg(f/1000,0,'f',0) : QString::number(int(f));
-        p.drawText(QRectF(xPx(f)-20, area.bottom()+2, 40, 14), Qt::AlignHCenter, lbl);
+        p.drawText(QRectF(xPx(f)-20, area.bottom()+2, 40, 14), Qt::AlignHCenter, freqLabel(f));
     }
-    for (double v = yMin; v <= yMax+1e-9; v += niceStep) {
+    p.setPen(axisInk(AxisId::Y, CLR_GREY()));
+    for (double v : yTicks) {
         const QString lbl = showDec ? QString::number(v,'f',1) : QString::number(int(std::round(v)));
         p.drawText(QRectF(0, yPx(v)-8, area.left()-4, 16),
                    Qt::AlignRight|Qt::AlignVCenter, lbl);
@@ -1471,10 +1513,11 @@ void MaxSplPlot::paintEvent(QPaintEvent *)
 
     const int ml = 58, mr = 16, mt = 16, mb = 42;
     const QRectF area(ml, mt, width()-ml-mr, height()-mt-mb);
+    beginArea(p, area);
     p.fillRect(area, CLR_PLOT_BG());
 
-    const double lfMin = std::log10(F_MIN);
-    const double lfMax = std::log10(F_MAX);
+    const double lfMin = std::log10(freqLo());
+    const double lfMax = std::log10(freqHi());
 
     // The max-power bisection is comparatively expensive, so each curve is
     // computed once into a point list and reused for range, draw and legend.
@@ -1522,6 +1565,8 @@ void MaxSplPlot::paintEvent(QPaintEvent *)
         yMin = std::floor((yMin - 3.0) / 5.0) * 5.0;
         if (yMax - yMin < 10.0) yMax = yMin + 10.0;
     }
+    setShown(AxisId::Y, yMin, yMax, Kind::Level);
+    const QVector<double> yTicks = axisscale::ticks(yMin, yMax, axisscale::levelStep(yMax - yMin));
 
     auto xPx = [&](double f)  { return area.left() + area.width()*(std::log10(f)-lfMin)/(lfMax-lfMin); };
     auto yPx = [&](double db) { return area.top()  + area.height()*(yMax-db)/(yMax-yMin); };
@@ -1529,19 +1574,19 @@ void MaxSplPlot::paintEvent(QPaintEvent *)
     // Grid
     QFont small; small.setPointSize(8); p.setFont(small);
     p.setPen(QPen(CLR_GRID(), 1.0));
-    const double gFreqs[] = {20,30,50,70,100,200,300,500,700,1000};
+    const QVector<double> gFreqs = gridFreqs();
     for (double f : gFreqs)
         p.drawLine(QPointF(xPx(f), area.top()), QPointF(xPx(f), area.bottom()));
-    for (double db = yMin; db <= yMax+0.01; db += 5.0)
+    for (double db : yTicks)
         p.drawLine(QPointF(area.left(), yPx(db)), QPointF(area.right(), yPx(db)));
 
     // Axis labels
-    p.setPen(CLR_GREY());
+    p.setPen(axisInk(AxisId::Freq, CLR_GREY()));
     for (double f : gFreqs) {
-        QString lbl = f>=1000 ? QString("%1k").arg(f/1000,0,'f',0) : QString::number(int(f));
-        p.drawText(QRectF(xPx(f)-20, area.bottom()+2, 40, 14), Qt::AlignHCenter, lbl);
+        p.drawText(QRectF(xPx(f)-20, area.bottom()+2, 40, 14), Qt::AlignHCenter, freqLabel(f));
     }
-    for (double db = yMin; db <= yMax+0.01; db += 5.0)
+    p.setPen(axisInk(AxisId::Y, CLR_GREY()));
+    for (double db : yTicks)
         p.drawText(QRectF(0, yPx(db)-8, area.left()-4, 16),
                    Qt::AlignRight|Qt::AlignVCenter, QString::number(int(db)));
 
@@ -1643,5 +1688,34 @@ void MaxSplPlot::paintEvent(QPaintEvent *)
                                      .arg(pw).arg(lim)});
         }
         drawCursorOverlay(p, area, xPx(m_cursorFreq), m_cursorFreq, entries);
+    }
+}
+
+// ════════════════════════════════════════════════════════════════════
+//  PlotRangeSettings
+// ════════════════════════════════════════════════════════════════════
+PlotRangeSettings PlotRangeSettings::load()
+{
+    QSettings s;
+    PlotRangeSettings r;
+    for (const Entry &e : entries())
+        if (s.contains(e.keyMin) && s.contains(e.keyMax)) {
+            r.*(e.min) = s.value(e.keyMin).toDouble();
+            r.*(e.max) = s.value(e.keyMax).toDouble();
+        }
+    return r;
+}
+
+void PlotRangeSettings::save() const
+{
+    QSettings s;
+    for (const Entry &e : entries()) {
+        if (this->*(e.min) && this->*(e.max)) {
+            s.setValue(e.keyMin, *(this->*(e.min)));
+            s.setValue(e.keyMax, *(this->*(e.max)));
+        } else {
+            s.remove(e.keyMin);
+            s.remove(e.keyMax);
+        }
     }
 }

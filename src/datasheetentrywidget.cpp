@@ -273,11 +273,6 @@ void DatasheetEntryWidget::buildUi()
         m_rbDVC = new QRadioButton("DVC – Dual Voice Coil");
         m_rbSVC->setChecked(true);
 
-        const QString rbStyle = themed(
-            "QRadioButton { color:%text2%; padding:3px 6px; border-radius:4px; }"
-            "QRadioButton:checked { background:%accent%; color:%onAccent%; font-weight:bold; }");
-        m_rbSVC->setStyleSheet(rbStyle);
-        m_rbDVC->setStyleSheet(rbStyle);
 
         auto *vcGroup = new QButtonGroup(this);
         vcGroup->addButton(m_rbSVC, 0);
@@ -293,8 +288,6 @@ void DatasheetEntryWidget::buildUi()
         m_rbSeries   = new QRadioButton("Series   (Reff = 2·Rvc)");
         m_rbParallel = new QRadioButton("Parallel  (Reff = Rvc/2)");
         m_rbSeries->setChecked(true);
-        m_rbSeries->setStyleSheet(rbStyle);
-        m_rbParallel->setStyleSheet(rbStyle);
         auto *wirGroup = new QButtonGroup(this);
         wirGroup->addButton(m_rbSeries, 0);
         wirGroup->addButton(m_rbParallel, 1);

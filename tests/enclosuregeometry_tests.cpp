@@ -400,6 +400,33 @@ int main()
         check(layoutFor(ib).box.w == 0.0, "infinite baffle: entered dimensions are ignored");
     }
 
+    // ── An 8-inch woofer in 5.16 L: where the findings used to mislead ──
+    {
+        auto has = [](const QStringList &l, const char *text) {
+            for (const QString &t : l) if (t.contains(QLatin1String(text))) return true;
+            return false;
+        };
+        BoxModel m;
+        m.Sd_cm2 = 208.7; m.volumeL = 5.16;
+        const Layout ls = layoutFor(m);
+        std::printf("      driver %.0f mm deep, box %.0f mm deep\n",
+                    ls.driver.depth_m * 1000.0, ls.box.d * 1000.0);
+        check(ls.box.d >= ls.driver.depth_m && ls.warnings.isEmpty() && has(ls.facts, "Tight behind the driver"),
+              "a driver that just fits is a remark, not \"too shallow\"");
+
+        m.encType = BoxModel::EncType::Vented;
+        m.fb = 35.0; m.portShape = 0; m.portWidth_mm = 75.0; m.numPorts = 1;
+        m.boxHeight_mm = 200.0; m.boxDepth_mm = 110.0;
+        const Layout lv = layoutFor(m);
+        check(lv.port.clash && has(lv.warnings, "fit neither above nor beside"),
+              "port and driver on the same part of the baffle: marked as a clash");
+        check(has(lv.warnings, "9 times the size of the box"), "a 2 m port on a 5 L box is called out");
+
+        m.volumeL = 14.0; m.fb = 38.0; m.boxHeight_mm = 0.0; m.boxDepth_mm = 0.0;
+        const Layout lo = layoutFor(m);
+        check(!lo.port.clash && lo.warnings.isEmpty(), "14 L at 38 Hz: long port, nothing to complain about");
+    }
+
     if (g_failures) std::printf("\n%d FAILURE(S)\n", g_failures);
     else            std::printf("\nAll enclosuregeometry tests passed.\n");
     return g_failures;

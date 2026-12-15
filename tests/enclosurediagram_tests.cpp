@@ -260,6 +260,24 @@ int main(int argc, char **argv)
         check(drawn, "bandpass and partly-entered boxes draw at every detail level");
     }
 
+    // ── Long ports, and labels in tight boxes ─────────────────────
+    {
+        BoxModel m = vented();
+        m.Sd_cm2 = 208.7; m.volumeL = 5.16; m.portWidth_mm = 75.0; m.portInsertDepth_mm = 0.0;
+        m.boxWidth_mm = 235.0; m.boxHeight_mm = 200.0; m.boxDepth_mm = 110.0;
+        BoxModel sealed = m; sealed.encType = BoxModel::EncType::Sealed;
+        BoxModel longer = m; longer.fb = 25.0;
+        m.fb = 35.0;                                                       // 2 m of tube
+        check(scaleOf(m) > 0.45 * scaleOf(sealed), "a 2 m port does not shrink the box to a stamp");
+        check(std::fabs(scaleOf(longer) - scaleOf(m)) < 1e-9, "past the break, more length changes nothing but the figure");
+
+        // Same box, other net volume: the pictures can only differ by the label.
+        // (Headless fonts draw every digit alike: "5.2 L" against "12 L".)
+        BoxModel other = sealed; other.volumeL = 12.0;
+        check(render(sealed, Detail::Section) != render(other, Detail::Section),
+              "the volume is written even where the driver fills the box");
+    }
+
     // ── Print palette ─────────────────────────────────────────────
     {
         Theme::PrintScope paper;

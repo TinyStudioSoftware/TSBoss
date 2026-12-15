@@ -214,6 +214,7 @@ struct PortView {
     double            outside_m = 0.0;  ///< part standing outside the box
     double            bore_m    = 0.0;  ///< height it shows in the side section
     PortFit           fit;
+    bool              clash     = false;   ///< takes the same part of the baffle as the driver
 
     /// "Ø 68 × 251 mm", "150 × 40 × 434 mm", with "2 × " in front for several.
     QString sizeText() const
@@ -331,11 +332,14 @@ inline double driverBand_m(const Layout &l)
 inline void addDriverDepthWarning(Layout &l, double depth_m, const QString &where, bool exact = false)
 {
     if (!(l.driver.depth_m > 0.0) || !(depth_m > 0.0)) return;
-    if (depth_m < l.driver.depth_m + kMargin_m)
+    const QString about = exact ? QString() : QStringLiteral("about ");
+    if (depth_m < l.driver.depth_m)
         l.warnings << QStringLiteral("The driver needs about %1 mm behind the baffle; %2 is only "
                                      "%3%4 mm deep.")
-                          .arg(mm(l.driver.depth_m), where,
-                               exact ? QString() : QStringLiteral("about "), mm(depth_m));
+                          .arg(mm(l.driver.depth_m), where, about, mm(depth_m));
+    else if (depth_m < l.driver.depth_m + kMargin_m)
+        l.facts << QStringLiteral("Tight behind the driver: it takes about %1 mm of the %2 mm depth.")
+                       .arg(mm(l.driver.depth_m), mm(depth_m));
 }
 
 /// Entered dimensions against the model's volume. Fewer than three entered
@@ -415,6 +419,11 @@ inline void addPortWarnings(Layout &l, const PortView &p, double chamberDepth_m,
         l.warnings << QStringLiteral("%1 ends %2 mm from the facing wall: leave at least %3 mm "
                                      "(one port diameter).")
                           .arg(p.name, mm(p.fit.clearance_m), mm(p.fit.minClearance_m));
+    const double longest = std::max({ l.box.w, l.box.h, l.box.d });
+    if (longest > 0.0 && p.length_m > 3.0 * longest)
+        l.warnings << QStringLiteral("%1 is %2 mm long, %3 times the size of the box: a narrower "
+                                     "port or a higher tuning shortens it.")
+                          .arg(p.name, mm(p.length_m)).arg(p.length_m / longest, 0, 'f', 0);
 }
 
 inline Layout layoutFor(const BoxModel &m)
@@ -458,6 +467,7 @@ inline Layout layoutFor(const BoxModel &m)
                     l.facts << QStringLiteral("Too low to put the port under the driver: it goes "
                                               "beside it (drawn behind the driver here).");
                 } else if (!stack) {
+                    l.port.clash = true;
                     l.warnings << QStringLiteral("The baffle is %1 × %2 mm inside: the driver (about "
                                                  "%3 mm) and the port (%4 × %5 mm) fit neither above "
                                                  "nor beside each other.")

@@ -32,7 +32,12 @@ Build root:  `/home/wessel/projects/TSBoss/build`
 | `quickentrywidget.h/cpp` | Minimal fast-entry form |
 | `driverlistwidget.h/cpp` | Driver list with CSV import/export |
 | `driverdetailwidget.h/cpp` | Read-only detail view of all parameters |
-| `enclosurewidget.h/cpp` | **Enclosure modeller** — BoxModel, all three plots, port calculator |
+| `enclosurewidget.h/cpp` | **Enclosure modeller** — calculations, model list, cabin environments, files |
+| `enclosurewidget_ui.cpp` | Same class: builds the page, moves values between fields and model |
+| `ui/uikit.h` | Shared form pieces: measurements, text roles, `FormGrid`, `SuggestionButton` |
+| `alignments.h` | Suggested box sizes (Butterworth, Bessel, B4, flat bandpass), pure |
+| `plots/axisscale.h` | Arithmetic of the draggable plot scales, pure |
+| `portgeometry.h` / `enclosuregeometry.h` | Port length; box shape and fit findings for the drawing, pure |
 | `tswizard.h/cpp` | Step-by-step measurement wizard |
 | `mainwindow.h/cpp` | Top-level QMainWindow with QStackedWidget navigation |
 
@@ -87,13 +92,23 @@ QMainWindow
 EnclosureWidget inner layout:
 ```
 QSplitter(H)
-├── Left panel (model list, file I/O)
+├── Model panel (list, add/duplicate/rename/remove, files)
 └── QSplitter(V)
-    ├── m_plotTabs (SPL Response | Group Delay | Voltage)
-    └── m_paramTabs (Model | Port)
-        ├── Model tab: driver combo, T/S params, box volume+type, secondary params, results
-        └── Port tab: fb, QL, shape, dimensions, shared wall, computed area+length
+    ├── Plot panel: m_plotTabs (QTabBar) + scale locks
+    │   ├── one bar: applied power, per driver / in total, cabin gain
+    │   └── m_plotStack: SPL | Excursion | Port speed | Amp load | Group delay | Max SPL
+    └── QSplitter(H)
+        ├── m_paramTabs (Driver | Enclosure | Port)
+        └── Results + enclosure drawing (always visible)
 ```
+
+### UI conventions
+- What a text IS is said with `ui::text(…, role)`; how a role LOOKS is decided once, in
+  `Theme::globalStylesheet()`. No inline font or colour strings on new labels.
+- Sans for words, mono for numbers. Font names go through `Theme::sansStack()` / `monoStack()`.
+- Forms use `ui::FormGrid`; hide a field with `setFieldVisible` so its label and row go with it.
+- Every change to the active model ends in `activeModelEdited()`.
+- Plot order: what depends on the applied power first, then what does not.
 
 ## Database schema notes
 - Migration via `ALTER TABLE ADD COLUMN` — always add new columns at the end with defaults.
@@ -102,8 +117,8 @@ QSplitter(H)
 ## Code conventions
 - Qt signal/slot, no raw new without parent (except layouts).
 - `m_updating` guard prevents re-entrant `onParamChanged` calls.
-- T/S spinboxes are read-only by default; double-click triggers a QMessageBox confirmation before unlocking (`lockTsFields` / `unlockTsFields`).
+- T/S spinboxes are read-only by default; the "Edit values" button unlocks them, and so does a double-click after a QMessageBox confirmation (`lockTsFields` / `unlockTsFields`).
 - All physical quantities in SI internally; display conversions happen at the UI boundary.
 - Constants `PI`, `C` from `TSCalculator`; `RHO = 1.2` (air density) local to enclosurewidget.cpp.
 - Colour palette `kPalette[]` in enclosurewidget.cpp — 8 colours, cycles.
-- Plot classes (`ResponsePlot`, `GroupDelayPlot`, `VoltagePlot`) are standalone `QWidget` subclasses with `paintEvent` doing all drawing — no third-party plot library.
+- Plot classes derive from `PlotBase` (models, scales, cursor) and do all drawing in `paintEvent` — no third-party plot library. Announce the plot rectangle with `beginArea` and each scale with `setShown` so it can be dragged.

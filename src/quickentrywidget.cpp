@@ -148,16 +148,11 @@ void QuickEntryWidget::buildUi()
         m_rbRms = new QRadioButton("RMS  (true-RMS meter / oscilloscope rms mode)");
         m_rbPp  = new QRadioButton("Peak-to-peak  (oscilloscope Vpp mode)");
         m_rbRms->setChecked(true);
-        const QString rbStyle = themed(
-            "QRadioButton { color:%text2%; padding:4px 8px; border-radius:4px; }"
-            "QRadioButton:checked { background:%accent%; color:%onAccent%; font-weight:bold; }");
-        m_rbRms->setStyleSheet(rbStyle);
-        m_rbPp->setStyleSheet(rbStyle);
 
         auto *bg = new QButtonGroup(this);
         bg->addButton(m_rbRms,0); bg->addButton(m_rbPp,1);
 
-        addRow(form, "Series resistor R_s:", m_rs);
+        addRow(form, "Series resistor Rₛ:", m_rs);
         addRow(form, "Applied voltage V:",    m_vmeas);
         auto *vbMode = new QVBoxLayout;
         vbMode->addWidget(new QLabel(
@@ -194,11 +189,6 @@ void QuickEntryWidget::buildUi()
         m_rbDVC = new QRadioButton("DVC – Dual Voice Coil");
         m_rbSVC->setChecked(true);
 
-        const QString rbStyle = themed(
-            "QRadioButton { color:%text2%; padding:3px 6px; border-radius:4px; }"
-            "QRadioButton:checked { background:%accent%; color:%onAccent%; font-weight:bold; }");
-        m_rbSVC->setStyleSheet(rbStyle);
-        m_rbDVC->setStyleSheet(rbStyle);
 
         auto *vcGroup = new QButtonGroup(this);
         vcGroup->addButton(m_rbSVC, 0);
@@ -211,8 +201,6 @@ void QuickEntryWidget::buildUi()
         m_rbSeries   = new QRadioButton("Series wiring  (Reff = 2·Rₑ)");
         m_rbParallel = new QRadioButton("Parallel wiring  (Reff = Rₑ/2)");
         m_rbSeries->setChecked(true);
-        m_rbSeries->setStyleSheet(rbStyle);
-        m_rbParallel->setStyleSheet(rbStyle);
         auto *wirGroup = new QButtonGroup(this);
         wirGroup->addButton(m_rbSeries, 0);
         wirGroup->addButton(m_rbParallel, 1);

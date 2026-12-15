@@ -570,7 +570,8 @@ QString enclosuresBlock(const QList<Entry> &es, QSize cell)
     QString h = QStringLiteral("<h3>Enclosures, to scale</h3><p class='note'>Side sections, front "
         "on the left. A box is drawn with the inside dimensions entered for it; where none were "
         "entered, its shape is assumed from the volume (sized to take the driver and port). "
-        "Drivers, ports and their lengths, and chamber splits are drawn at true size.");
+        "Drivers, ports and chamber splits are drawn at true size; a very long port is "
+        "shortened with a break and its length written on it.");
     if (anyBox && es.size() > 1)
         h += QStringLiteral(" The boxes share one scale, so their sizes compare.");
     if (anyLine)
@@ -604,6 +605,7 @@ QImage renderPlot(const QList<BoxModel> &models, const PdfReportOptions &o, QSiz
     p.setPrintMode(true);
     p.setPower(o.appliedPower);
     p.setPerDriverMode(o.perDriverMode);
+    p.setAxisRange(AxisId::Freq, PlotRangeSettings::pair(o.ranges.freqMin, o.ranges.freqMax));
     if (setup) setup(p);
     p.resize(logical);
     p.setModels(models, -1);
@@ -630,15 +632,21 @@ QImage renderByKey(const QString &key, const QList<BoxModel> &models,
             if (r.gdMin && r.gdMax) p.setYRange(*r.gdMin, *r.gdMax);
         });
     if (key == "imp")
-        return renderPlot<VoltagePlot>(models, o, sz, [](VoltagePlot &p) {
+        return renderPlot<VoltagePlot>(models, o, sz, [&](VoltagePlot &p) {
             p.setTraces(VoltagePlot::Traces::Impedance);
+            p.setAxisRange(AxisId::Y3, PlotRangeSettings::pair(r.ohmMin, r.ohmMax));
         });
     if (key == "exc")
         return renderPlot<ExcursionPlot>(models, o, sz, [&](ExcursionPlot &p) {
             if (r.excMin && r.excMax) p.setYRange(*r.excMin, *r.excMax);
         });
-    if (key == "pv")  return renderPlot<PortVelocityPlot>(models, o, sz);
-    return renderPlot<MaxSplPlot>(models, o, sz);
+    if (key == "pv")
+        return renderPlot<PortVelocityPlot>(models, o, sz, [&](PortVelocityPlot &p) {
+            p.setAxisRange(AxisId::Y, PlotRangeSettings::pair(r.pvMin, r.pvMax));
+        });
+    return renderPlot<MaxSplPlot>(models, o, sz, [&](MaxSplPlot &p) {
+        p.setAxisRange(AxisId::Y, PlotRangeSettings::pair(r.maxMin, r.maxMax));
+    });
 }
 
 // ── Parameter tables ─────────────────────────────────────────────

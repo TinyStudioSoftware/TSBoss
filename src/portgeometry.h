@@ -59,7 +59,7 @@ inline double equivDiameter_m(const PortSpec &p)
 struct PortLength {
     double effective_m     = 0.0;   ///< acoustic length = physical + end correction
     double endCorrection_m = 0.0;
-    double physical_m      = 0.0;   ///< what gets built; ≤ 0 when the port is too large to tune
+    double physical_m      = 0.0;   ///< what gets built; ≤ 0 when the port is too small to tune this high
 };
 
 inline PortLength portLength(const PortSpec &p)

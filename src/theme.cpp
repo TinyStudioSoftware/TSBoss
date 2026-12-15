@@ -16,7 +16,7 @@ static QList<QColor> paletteSnapshot(const Theme &t)
              t.statusBarBg(), t.borderStrong(), t.border(), t.gridLine(),
              t.textSecondary(), t.textPrimary(), t.textMuted(), t.textDisabled(),
              t.textUnit(), t.textOnAccent(), t.accentHover(), t.accentLight(),
-             t.accentPressed(), t.accent(), t.statusError(), t.statusWarn() };
+             t.accentPressed(), t.accent(), t.statusError(), t.statusWarn(), t.statusOk() };
 }
 
 Theme::Theme() { loadFromSettings(); }
@@ -93,6 +93,7 @@ static QColor d_plotDim()       { return QColor("#4A4F58"); }
 static QColor d_cursorBg()      { return QColor("#1A1F28"); }
 static QColor d_statusError()   { return QColor("#FCA5A5"); }
 static QColor d_statusWarn()    { return QColor("#FDBA74"); }
+static QColor d_statusOk()      { return QColor("#A3E635"); }
 
 // ─── Light palette ───────────────────────────────────────────────────
 // Lab notebook on warm paper — deep ink, same amber accent.
@@ -123,6 +124,7 @@ static QColor l_plotDim()       { return QColor("#A89E83"); }
 static QColor l_cursorBg()      { return QColor("#FBF8EE"); }
 static QColor l_statusError()   { return QColor("#B91C1C"); }
 static QColor l_statusWarn()    { return QColor("#B45309"); }
+static QColor l_statusOk()      { return QColor("#4D7C0F"); }
 
 // ─── Print palette ───────────────────────────────────────────────────
 // Paper: pure white surfaces (a tinted plot would print as a grey box) and
@@ -150,6 +152,7 @@ static QColor p_accentPressed() { return l_accentPressed(); }
 static QColor p_plotDim()       { return QColor("#7A7A7A"); }
 static QColor p_statusError()   { return QColor("#B91C1C"); }
 static QColor p_statusWarn()    { return l_statusWarn(); }
+static QColor p_statusOk()      { return l_statusOk(); }
 
 Theme::PrintScope::PrintScope()  { ++Theme::instance().m_printDepth; }
 Theme::PrintScope::~PrintScope() { --Theme::instance().m_printDepth; }
@@ -183,6 +186,7 @@ DISPATCH(accentLight)
 DISPATCH(accentPressed)
 DISPATCH(statusError)
 DISPATCH(statusWarn)
+DISPATCH(statusOk)
 #undef DISPATCH
 
 QColor Theme::textOnAccent() const {
@@ -243,11 +247,36 @@ QColor Theme::printCurveColor(const QColor &c) {
     return QColor::fromHslF(h < 0 ? 0.0f : h, sat, 0.40f);
 }
 
+// ─── Type ────────────────────────────────────────────────────────────
+QString Theme::sansStack()
+{
+    return QStringLiteral("\"IBM Plex Sans\", \"Segoe UI\", \"Helvetica Neue\", "
+                          "\"Noto Sans\", \"Liberation Sans\", sans-serif");
+}
+QString Theme::monoStack()
+{
+    return QStringLiteral("\"IBM Plex Mono\", \"Consolas\", \"Menlo\", "
+                          "\"Noto Sans Mono\", \"Liberation Mono\", monospace");
+}
+QString Theme::serifStack()
+{
+    return QStringLiteral("\"IBM Plex Serif\", \"Georgia\", \"Noto Serif\", "
+                          "\"Liberation Serif\", serif");
+}
+QFont Theme::monoFont(double pointSize)
+{
+    QFont f;
+    f.setFamilies({"IBM Plex Mono", "Consolas", "Menlo", "Noto Sans Mono", "Liberation Mono"});
+    f.setStyleHint(QFont::Monospace);
+    f.setPointSizeF(pointSize);
+    return f;
+}
+
 QString Theme::globalStylesheet() const {
     return QString(R"(
         /* ── Surfaces ───────────────────────────────────────────── */
         QWidget {
-            font-family: "IBM Plex Sans", "Helvetica Neue", "Liberation Sans", sans-serif;
+            font-family: %SANS%;
             font-size: 10pt;
             color: %TEXT_PRIMARY%;
             background: transparent;
@@ -262,9 +291,9 @@ QString Theme::globalStylesheet() const {
 
         /* ── Group boxes — hairline panels with serif titles ────── */
         QGroupBox {
-            font-family: "IBM Plex Serif", "Liberation Serif", serif;
-            font-size: 10.5pt;
-            font-weight: 500;
+            font-family: %SANS%;
+            font-size: 10pt;
+            font-weight: 600;
             color: %TEXT_PRIMARY%;
             border: 1px solid %BORDER%;
             border-radius: 2px;
@@ -281,7 +310,7 @@ QString Theme::globalStylesheet() const {
             letter-spacing: 1px;
             text-transform: uppercase;
             font-size: 8.5pt;
-            font-family: "IBM Plex Sans", sans-serif;
+            font-family: %SANS%;
             font-weight: 600;
             background: %PAGE_BG%;
         }
@@ -299,11 +328,12 @@ QString Theme::globalStylesheet() const {
             padding: 4px 8px;
             background: %INPUT_BG%;
             color: %TEXT_PRIMARY%;
-            font-family: "IBM Plex Mono", "JetBrains Mono", "Fira Mono", monospace;
+            font-family: %MONO%;
             font-size: 9.5pt;
             selection-background-color: %ACCENT%;
             selection-color: %TEXT_ON_ACCENT%;
         }
+        QComboBox { font-family: %SANS%; font-size: 9pt; padding: 4px 4px 4px 8px; }
         QDoubleSpinBox::up-button, QDoubleSpinBox::down-button,
         QSpinBox::up-button,       QSpinBox::down-button {
             width: 0;
@@ -328,10 +358,9 @@ QString Theme::globalStylesheet() const {
         }
         QComboBox::drop-down { border: none; width: 18px; }
         QComboBox::down-arrow {
-            image: none;
-            border-left: 4px solid transparent;
-            border-right: 4px solid transparent;
-            border-top: 5px solid %TEXT_MUTED%;
+            image: url(:/ui/chevron-down.png);
+            width: 10px;
+            height: 10px;
             margin-right: 6px;
         }
         QComboBox QAbstractItemView {
@@ -350,7 +379,7 @@ QString Theme::globalStylesheet() const {
             border: 1px solid %BORDER_STRONG%;
             border-radius: 0px;
             padding: 6px 18px;
-            font-family: "IBM Plex Sans", sans-serif;
+            font-family: %SANS%;
             font-size: 9pt;
             font-weight: 500;
             letter-spacing: 0.5px;
@@ -366,6 +395,54 @@ QString Theme::globalStylesheet() const {
         QPushButton:default:hover  { background: %ACCENT_HOVER%; border-color: %ACCENT_HOVER%; }
         QPushButton:default:pressed{ background: %ACCENT_PRESSED%; border-color: %ACCENT_PRESSED%; }
 
+        /* ── Radio buttons, check boxes, sliders ────────────────── */
+        QRadioButton, QCheckBox {
+            color: %TEXT_SECONDARY%;
+            font-family: %SANS%;
+            font-size: 9pt;
+            spacing: 6px;
+            background: transparent;
+        }
+        QRadioButton:checked, QCheckBox:checked { color: %TEXT_PRIMARY%; }
+        QRadioButton:disabled, QCheckBox:disabled { color: %TEXT_DISABLED%; }
+        QRadioButton::indicator, QCheckBox::indicator {
+            width: 11px;
+            height: 11px;
+            border: 1px solid %TEXT_MUTED%;
+            background: %INPUT_BG%;
+        }
+        QRadioButton::indicator { border-radius: 6px; }
+        QRadioButton::indicator:hover, QCheckBox::indicator:hover { border-color: %ACCENT%; }
+        QRadioButton::indicator:checked {
+            border-color: %ACCENT%;
+            background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5,
+                stop:0 %ACCENT%, stop:0.55 %ACCENT%, stop:0.65 %INPUT_BG%, stop:1 %INPUT_BG%);
+        }
+        QCheckBox::indicator:checked {
+            border-color: %ACCENT%;
+            background: %ACCENT%;
+            image: url(:/ui/check.png);
+        }
+        QRadioButton::indicator:disabled, QCheckBox::indicator:disabled {
+            border-color: %BORDER_STRONG%;
+            background: %SUNKEN_BG%;
+        }
+        QRadioButton::indicator:checked:disabled {
+            background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5,
+                stop:0 %TEXT_DISABLED%, stop:0.55 %TEXT_DISABLED%, stop:0.65 %SUNKEN_BG%, stop:1 %SUNKEN_BG%);
+        }
+        QSlider::groove:horizontal { height: 3px; background: %BORDER_STRONG%; }
+        QSlider::sub-page:horizontal { background: %ACCENT%; }
+        QSlider::handle:horizontal {
+            width: 9px;
+            margin: -5px 0;
+            background: %TEXT_SECONDARY%;
+            border: none;
+        }
+        QSlider::handle:horizontal:hover { background: %ACCENT%; }
+        QSlider::handle:horizontal:disabled,
+        QSlider::sub-page:horizontal:disabled { background: %TEXT_DISABLED%; }
+
         /* ── Tabs ───────────────────────────────────────────────── */
         QTabWidget::pane {
             border: 1px solid %BORDER%;
@@ -378,13 +455,14 @@ QString Theme::globalStylesheet() const {
             border: none;
             border-bottom: 1px solid %BORDER%;
             padding: 8px 18px;
-            font-family: "IBM Plex Mono", monospace;
+            font-family: %SANS%;
             font-size: 8.5pt;
-            letter-spacing: 1.5px;
+            letter-spacing: 1px;
             text-transform: uppercase;
-            min-width: 70px;
+            min-width: 60px;
         }
         QTabBar::tab:hover    { color: %TEXT_PRIMARY%; }
+        QTabBar::tab:disabled { color: %TEXT_DISABLED%; }
         QTabBar::tab:selected {
             color: %TEXT_PRIMARY%;
             background: %PANEL_BG%;
@@ -405,7 +483,7 @@ QString Theme::globalStylesheet() const {
             background: %SUNKEN_BG%;
             border: 1px solid %BORDER%;
             color: %TEXT_PRIMARY%;
-            font-family: "IBM Plex Mono", monospace;
+            font-family: %MONO%;
             font-size: 9pt;
             padding: 4px;
             outline: 0;
@@ -480,11 +558,9 @@ QString Theme::globalStylesheet() const {
             border-bottom: 1px solid %BORDER%;
             padding: 6px 10px;
             color: %ACCENT%;
-            font-family: "IBM Plex Mono", monospace;
+            font-family: %SANS%;
             font-size: 8.5pt;
             font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 1px;
         }
         QTableCornerButton::section {
             background: %PANEL_BG%;
@@ -497,7 +573,7 @@ QString Theme::globalStylesheet() const {
         QStatusBar {
             background: %STATUSBAR_BG%;
             color: %TEXT_MUTED%;
-            font-family: "IBM Plex Mono", monospace;
+            font-family: %MONO%;
             font-size: 8.5pt;
             border-top: 1px solid %BORDER%;
         }
@@ -512,7 +588,7 @@ QString Theme::globalStylesheet() const {
             color: %TEXT_PRIMARY%;
             border: 1px solid %ACCENT%;
             padding: 4px 8px;
-            font-family: "IBM Plex Mono", monospace;
+            font-family: %MONO%;
             font-size: 9pt;
         }
 
@@ -520,9 +596,13 @@ QString Theme::globalStylesheet() const {
         QWidget#encLeftPanel     { background: %PAGE_BG%; }
         QWidget#encChambersPanel { background: %PAGE_BG%; border-top: 1px solid %BORDER%; }
         QWidget#encParamPanel    { background: %PAGE_BG%; border-top: 1px solid %BORDER%; }
-        QTabWidget#encPlotTabs::pane,
+        QTabBar#encPlotTabs::tab, QTabWidget#encParamTabs QTabBar::tab { border-bottom: 2px solid transparent; }
+        QTabBar#encPlotTabs::tab:selected, QTabWidget#encParamTabs QTabBar::tab:selected {
+            border-bottom: 2px solid %ACCENT%;
+        }
         QTabWidget#encParamTabs::pane {
             border: none;
+            border-top: 1px solid %BORDER%;
             background: %PAGE_BG%;
         }
         QTableWidget#driverTable {
@@ -540,38 +620,89 @@ QString Theme::globalStylesheet() const {
             color: %TEXT_ON_ACCENT%;
         }
 
-        /* ── Result-readout typographic display ─────────────────── */
-        QLabel#ResultValue {
-            color: %ACCENT_LIGHT%;
-            font-family: "IBM Plex Mono", monospace;
-            font-size: 16pt;
-            font-weight: 300;
-            letter-spacing: 0.5px;
-            background: transparent;
-        }
-        QLabel#ResultLabel {
-            color: %TEXT_MUTED%;
-            font-family: "IBM Plex Sans", sans-serif;
-            font-size: 8.5pt;
-            font-weight: 500;
+        /* ── Text roles ─────────────────────────────────────────────
+           One place decides how each KIND of text looks; widgets only say
+           what a text is (see ui/uikit.h). Two faces, on purpose: sans for
+           words, mono for numbers. */
+        QLabel[role="section"] {
+            color: %ACCENT%;
+            font-family: %SANS%;
+            font-size: 8pt;
+            font-weight: 600;
             letter-spacing: 1.5px;
-            text-transform: uppercase;
-            background: transparent;
         }
-        QLabel#ResultUnit {
-            color: %TEXT_UNIT%;
-            font-family: "IBM Plex Serif", serif;
+        QLabel[role="column"] {
+            color: %TEXT_PRIMARY%;
+            font-family: %SANS%;
             font-size: 9pt;
-            font-style: italic;
-            background: transparent;
+            font-weight: 600;
         }
-        QLabel#FormCaption {
+        QLabel[role="field"], QLabel#FormCaption {
+            color: %TEXT_SECONDARY%;
+            font-family: %SANS%;
+            font-size: 9pt;
+        }
+        QLabel[role="field"]:disabled { color: %TEXT_DISABLED%; }
+        QLabel[role="value"] {
+            color: %TEXT_PRIMARY%;
+            font-family: %MONO%;
+            font-size: 10pt;
+        }
+        QLabel[role="key"] {
+            color: %ACCENT_LIGHT%;
+            font-family: %MONO%;
+            font-size: 12.5pt;
+        }
+        QLabel[role="unit"] {
             color: %TEXT_MUTED%;
-            font-family: "IBM Plex Sans", sans-serif;
+            font-family: %SANS%;
             font-size: 9pt;
-            background: transparent;
         }
+        QLabel[role="hint"] {
+            color: %TEXT_MUTED%;
+            font-family: %SANS%;
+            font-size: 8.5pt;
+        }
+        QLabel[role="error"] { color: %STATUS_ERROR%; font-family: %SANS%; font-size: 8.5pt; }
+        QLabel[role="warn"]  { color: %STATUS_WARN%;  font-family: %SANS%; font-size: 8.5pt; }
+        QLabel[role="ok"]    { color: %STATUS_OK%;    font-family: %SANS%; font-size: 8.5pt; }
+
+        QPushButton[role="quiet"] {
+            padding: 3px 10px;
+            font-size: 8.5pt;
+            letter-spacing: 0px;
+            border-color: %BORDER_STRONG%;
+        }
+        QPushButton[role="quiet"]:hover { border-color: %ACCENT%; }
+        QPushButton[role="quiet"]:checked {
+            border-color: %ACCENT%;
+            color: %ACCENT_LIGHT%;
+            background: %INPUT_BG%;
+        }
+        QPushButton[role="quiet"]:disabled { border-color: %BORDER%; }
+        QPushButton[role="suggestion"] {
+            background: %PANEL_BG%;
+            border: 1px solid %BORDER%;
+            padding: 0;
+            text-align: left;
+        }
+        QPushButton[role="suggestion"]:hover { border-color: %ACCENT%; background: %INPUT_BG%; }
+        QPushButton[role="suggestion"]:pressed { background: %INPUT_BG_FOCUS%; }
+        QPushButton[role="suggestion"][applied="true"] { border-color: %ACCENT_PRESSED%; }
+
+        /* Driver values that come from the database: readable, plainly not a
+           field until they are unlocked. */
+        QDoubleSpinBox[locked="true"] {
+            color: %TEXT_PRIMARY%;
+            background: transparent;
+            border: 1px solid transparent;
+            border-bottom: 1px solid %BORDER%;
+        }
+        QListWidget#encModelList { padding: 0; }
     )")
+        .replace("%SANS%",           sansStack())
+        .replace("%MONO%",           monoStack())
+        .replace("%SERIF%",          serifStack())
         .replace("%PAGE_BG%",        hex(pageBg()))
         .replace("%PANEL_BG%",       hex(panelBg()))
         .replace("%SUNKEN_BG%",      hex(sunkenBg()))
@@ -586,6 +717,9 @@ QString Theme::globalStylesheet() const {
         .replace("%TEXT_MUTED%",     hex(textMuted()))
         .replace("%TEXT_UNIT%",      hex(textUnit()))
         .replace("%TEXT_ON_ACCENT%", hex(textOnAccent()))
+        .replace("%STATUS_ERROR%",   hex(statusError()))
+        .replace("%STATUS_WARN%",    hex(statusWarn()))
+        .replace("%STATUS_OK%",      hex(statusOk()))
         .replace("%ACCENT_PRESSED%", hex(accentPressed()))
         .replace("%ACCENT_HOVER%",   hex(accentHover()))
         .replace("%ACCENT_LIGHT%",   hex(accentLight()))
@@ -619,6 +753,14 @@ QString themed(const QString &qss) {
      .replace("%accentPr%",   hex(t.accentPressed()))
      .replace("%accent%",     hex(t.accent()))
      .replace("%error%",      hex(t.statusError()))
-     .replace("%warn%",        hex(t.statusWarn()));
+     .replace("%warn%",       hex(t.statusWarn()))
+     .replace("%ok%",         hex(t.statusOk()))
+     .replace("%sans%",       Theme::sansStack())
+     .replace("%mono%",       Theme::monoStack())
+     .replace("%serif%",      Theme::serifStack());
+    // Older call sites spell the house fonts out; give them the same stacks.
+    s.replace("'IBM Plex Mono',monospace", Theme::monoStack())
+     .replace("'IBM Plex Sans',sans-serif", Theme::sansStack())
+     .replace("'IBM Plex Serif',serif", Theme::serifStack());
     return s;
 }

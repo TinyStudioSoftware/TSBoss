@@ -1,5 +1,6 @@
 #include "diagrams/enclosurediagram.h"
 #include "enclosuregeometry.h"
+#include "theme.h"
 #include <QPainterPath>
 #include <QTransform>
 #include <QVector>
@@ -126,14 +127,15 @@ QTransform placed(double x, double y, double degrees = 0.0, bool mirror = false)
 /// as a dashed outline (the drafting convention for a hidden edge), with its
 /// air arrow outside the box only and no clearance dimension over the driver.
 void portTube(DiagramPainter &d, const View &v, const PortView &pv, double outerX, double innerX,
-              int inward, double yc, double facingX, bool details, bool hidden = false)
+              int inward, double yc, double facingX, bool details, bool hidden = false,
+              bool broken = false)
 {
     const double tubeWall = encgeo::portWall_m(pv.spec);
     const bool   onFloor  = encgeo::portOnFloor(pv.spec);     // the floor is its lower wall
     if (!pv.present) return;
     const bool   bad     = pv.fit.status == PortFit::Status::Tight
                         || pv.fit.status == PortFit::Status::TooLong
-                        || !(pv.length_m > 0.0);
+                        || pv.clash || !(pv.length_m > 0.0);
     const QColor c       = bad ? d.danger() : d.ink();
     const double half    = pv.bore_m / 2.0;
     const double depth   = std::fabs(facingX - innerX);
@@ -170,11 +172,32 @@ void portTube(DiagramPainter &d, const View &v, const PortView &pv, double outer
         if (portgeo::flaredInner(pv.spec.flare) && pv.inside_m > 0.0) lip(xIn, inward);
     }
 
+    // Break in a shortened tube: a gap between two slanted cuts, with the true
+    // length written over it.
+    const double xBreak = (xOut + outerX) / 2.0;
+    if (broken) {
+        const double bx = v.X(xBreak), gap = 5.0, lean = 4.0;
+        const double y0 = v.Y(yc - half - tubeWall) - 3.0, y1 = v.Y(yc + half + tubeWall) + 3.0;
+        QPainterPath cut;
+        cut.moveTo(bx - gap + lean, y0); cut.lineTo(bx + gap + lean, y0);
+        cut.lineTo(bx + gap - lean, y1); cut.lineTo(bx - gap - lean, y1);
+        cut.closeSubpath();
+        d.fill(cut, Theme::instance().printing() ? QColor(Qt::white) : Theme::instance().sunkenBg());
+        for (double dx : { -gap, gap }) {
+            QPainterPath edge;
+            edge.moveTo(bx + dx + lean, y0); edge.lineTo(bx + dx - lean, y1);
+            d.outline(edge, c, 1.0);
+        }
+        if (details)
+            d.text(QPointF(bx, y0 - 4.0), encgeo::mm(pv.length_m) + QStringLiteral(" mm"),
+                   Align::Center, bad ? d.danger() : d.muted());
+    }
+
     if (!details) return;
     // Air moves through it, out of the box.
     const double a0 = hidden ? outerX
                     : pv.length_m > 0.0 ? xIn : innerX + inward * 0.02;
-    d.airflow(QPointF(v.X(a0), v.Y(yc)),
+    d.airflow(QPointF(broken ? v.X(xBreak) - inward * 9.0 : v.X(a0), v.Y(yc)),
               QPointF(v.X(xOut) - inward * 16.0, v.Y(yc)));
     if (hidden) return;
     // Room left between the tube's inner end and the wall it faces, measured
@@ -261,6 +284,25 @@ void drawBox(DiagramPainter &d, const Layout &L, const EnclosureDrawOptions &opt
     if (frontPort && !frontPort->present) frontPort = nullptr;
     if (rearPort  && !rearPort->present)  rearPort  = nullptr;
 
+    // A port can be many times longer than the box. Drawn in full it would
+    // shrink the box to a stamp, so the part outside is cut short, with a
+    // break in the tube. Everything else stays to scale.
+    const double maxOut = std::max(outerW, 0.6 * outerH);
+    PortView cutFront, cutRear;
+    bool brokenF = false, brokenR = false;
+    auto shorten = [&](const PortView *&pv, PortView &copy, bool &broken) {
+        if (!pv || pv->outside_m <= 1.25 * maxOut) return;
+        copy = *pv;
+        copy.outside_m = maxOut;
+        pv = &copy;
+        broken = true;
+    };
+    QStringList portFacts;                              // before shortening: true figures
+    if (frontPort) portFacts << portFact(*frontPort);
+    if (rearPort)  portFacts << portFact(*rearPort);
+    shorten(frontPort, cutFront, brokenF);
+    shorten(rearPort,  cutRear,  brokenR);
+
     // What stands outside the box, so the scale leaves room for it.
     double leftExt = 0.012, rightExt = 0.006;
     if (frontPort) leftExt = std::max(leftExt, frontPort->outside_m + 0.012);
@@ -268,15 +310,13 @@ void drawBox(DiagramPainter &d, const Layout &L, const EnclosureDrawOptions &opt
     if (L.isobaric && !bandpass) leftExt = std::max(leftExt, L.driver.depth_m + 0.02);
 
     // Text under the drawing.
-    QStringList facts;
-    if (frontPort) facts << portFact(*frontPort);
-    if (rearPort)  facts << portFact(*rearPort);
+    QStringList facts = portFacts;
     facts << L.facts;                                   // remarks about an entered size
     const bool full    = opt.detail == Detail::Full;
     const bool details = opt.detail != Detail::Thumbnail;
     const double notesW = a.width();
     const double notesH = !full ? 0.0
-        : notes(d, QRectF(a.left(), 0, notesW, 0), L.warnings, facts, L.sizeNote(), false);
+        : notes(d, QRectF(a.left(), 0, notesW, 0), L.warnings, facts, L.sizeNote() + QStringLiteral("  88.8 L"), false);
 
     const double padL = !details ? 2.0 : (frontPort ? 22.0 : 6.0);   // air arrow overshoot
     const double padR = !details ? 2.0 : (rearPort ? 22.0 : (full ? 58.0 : 6.0));   // rear air arrow / height dimension
@@ -316,7 +356,11 @@ void drawBox(DiagramPainter &d, const Layout &L, const EnclosureDrawOptions &opt
     if (rearPort)  floorTop = std::min(floorTop, slR.top);
     if (bandpass && floorTop - kT < L.driver.frame_m + 2.0 * encgeo::kMargin_m) floorTop = kT + H;
     if (L.portBeside) floorTop = kT + H;        // entered box: the port is beside the driver, not under it
-    const double yDrv   = (kT + floorTop) / 2.0;
+    // Entered box too low for both: the port is drawn through the driver (in
+    // red), but the driver itself stays inside the box.
+    double yDrv = (kT + floorTop) / 2.0;
+    if (hasDriver && floorTop - kT < L.driver.frame_m)
+        yDrv = H >= L.driver.frame_m ? kT + L.driver.frame_m / 2.0 : kT + H / 2.0;
     const DriverPx drv { L.driver.frame_m * v.s, L.driver.cone_m * v.s, L.driver.depth_m * v.s };
     const double cut    = 0.44 * L.driver.frame_m;             // half the baffle cut-out
     const double planeX = bandpass ? xDiv0 : 0.0;              // face the driver is mounted on
@@ -337,9 +381,9 @@ void drawBox(DiagramPainter &d, const Layout &L, const EnclosureDrawOptions &opt
     // Ports, then the driver on top.
     if (frontPort)
         portTube(d, v, *frontPort, 0.0, kT, +1, slF.axis, bandpass ? xDiv0 : xBack0, details,
-                 L.portBeside);
+                 L.portBeside, brokenF);
     if (rearPort)
-        portTube(d, v, *rearPort, outerW, xBack0, -1, slR.axis, xDiv1, details);
+        portTube(d, v, *rearPort, outerW, xBack0, -1, slR.axis, xDiv1, details, false, brokenR);
     if (hasDriver) {
         driverSymbol(d, placed(v.X(planeX), v.Y(yDrv)), drv, kT * v.s, opt.accent);
         if (L.isobaric)                                  // partner, face to face
@@ -349,33 +393,61 @@ void drawBox(DiagramPainter &d, const Layout &L, const EnclosureDrawOptions &opt
 
     // Labels.
     const double pt = details ? 9.0 : 7.0;
-    // Where the driver's basket and magnet are, so no label is written over
-    // them (a low or shallow entered box leaves little room above the driver).
-    const QRectF driverBox = !hasDriver ? QRectF()
-        : QRectF(v.X(planeX), v.Y(yDrv) - drv.frame / 2.0, kT * v.s + drv.depth + 3.0, drv.frame);
+    // What a label must stay clear of: the driver's real outline (its basket
+    // tapers, so there is room above and below the magnet) and the ports.
+    QPainterPath taken;
+    if (hasDriver) {
+        const double x0 = v.X(planeX), y0 = v.Y(yDrv), w0 = kT * v.s;
+        const double magX = 0.62 * drv.depth, mag = 0.25 * drv.frame;
+        QPolygonF body;
+        body << QPointF(x0, y0 - 0.5 * drv.frame) << QPointF(x0 + w0, y0 - 0.5 * drv.frame)
+             << QPointF(x0 + magX, y0 - mag) << QPointF(x0 + drv.depth, y0 - mag)
+             << QPointF(x0 + drv.depth, y0 + mag) << QPointF(x0 + magX, y0 + mag)
+             << QPointF(x0 + w0, y0 + 0.5 * drv.frame) << QPointF(x0, y0 + 0.5 * drv.frame);
+        taken.addPolygon(body);
+        taken.closeSubpath();
+    }
+    auto tubeArea = [&](const PortView *pv, const Slot &sl, double wallX, int inward) {
+        if (pv && !L.portBeside && pv->inside_m > 0.0)
+            taken.addRect(QRectF(QPointF(std::min(v.X(wallX), v.X(wallX + inward * pv->inside_m)), v.Y(sl.top)),
+                                 QSizeF(pv->inside_m * v.s, (sl.bottom - sl.top) * v.s)));
+    };
+    tubeArea(frontPort, slF, kT, +1);
+    tubeArea(rearPort,  slR, xBack0, -1);
+    QStringList unplaced;                       // volumes with no room in the drawing
     auto volume = [&](double x0, double x1, double litres, const QString &sub) {
-        const QString t = QStringLiteral("%1 L").arg(litres, 0, 'f', litres < 10.0 ? 1 : 0);
-        const double cx = (v.X(x0) + v.X(x1)) / 2.0;
-        const double room = v.X(x1) - v.X(x0) - 6.0;
+        const bool whole = std::fabs(litres - std::round(litres)) < 0.05;      // 12.5 L is not "13 L"
+        const QString t = QStringLiteral("%1 L").arg(litres, 0, 'f', whole && litres >= 10.0 ? 0 : 1);
         const QSizeF ts = d.textSize(t, true, pt);
-        if (ts.width() > room) return;
-        const double y = v.Y(kT) + ts.height() + 1.0;
-        if (QRectF(cx - ts.width() / 2.0, y - ts.height(), ts.width(), ts.height()).intersects(driverBox))
-            return;
-        d.text(QPointF(cx, y), t, Align::Center, d.ink(), true, pt);
-        if (!details || sub.isEmpty()) return;
-        const QSizeF ss = d.textSize(sub);
-        if (ss.width() <= room
-            && !QRectF(cx - ss.width() / 2.0, y, ss.width(), ss.height()).intersects(driverBox))
-            d.text(QPointF(cx, y + ss.height()), sub, Align::Center, d.muted());
+        const QSizeF ss = details && !sub.isEmpty() ? d.textSize(sub) : QSizeF();
+        auto tryAt = [&](double fx, bool top, bool withSub) {
+            const double w = std::max(ts.width(), withSub ? ss.width() : 0.0) + 4.0;
+            const double h = ts.height() + (withSub ? ss.height() : 0.0);
+            const double left = v.X(x0) + 3.0, right = v.X(x1) - 3.0;
+            if (w > right - left) return false;
+            const double cx = left + w / 2.0 + fx * (right - left - w);
+            const double y0 = top ? v.Y(kT) + 3.0 : v.Y(kT + H) - h - 4.0;
+            if (taken.intersects(QRectF(cx - w / 2.0, y0, w, h))) return false;
+            d.text(QPointF(cx, y0 + ts.height() - 2.0), t, Align::Center, d.ink(), true, pt);
+            if (withSub)
+                d.text(QPointF(cx, y0 + h - 2.0), sub, Align::Center, d.muted());
+            return true;
+        };
+        const bool hasSub = ss.width() > 0.0;
+        for (bool withSub : { hasSub, false }) {
+            for (bool top : { true, false })
+                for (double fx : { bandpass ? 0.5 : 0.74, 0.88, 1.0 })
+                    if (tryAt(fx, top, withSub)) return;
+            if (!hasSub) break;
+        }
+        unplaced << (sub.isEmpty() ? t : QStringLiteral("%1 %2").arg(t, sub));
     };
     if (bandpass) {
         volume(kT, xDiv0, L.frontVolume_L, QStringLiteral("front"));
         volume(xDiv1, xBack0, L.volume_L,
                L.type == ET::Bandpass4 ? QStringLiteral("rear, sealed") : QStringLiteral("rear"));
     } else {
-        // Clear of the driver: toward the back of the box.
-        volume(kT + L.box.d * 0.45, xBack0, L.volume_L, QString());
+        volume(kT, xBack0, L.volume_L, QString());     // toward the back, clear of the driver
     }
     if (L.drivers > 1 || L.isobaric) {
         QString t = L.drivers > 1 ? QStringLiteral("× %1").arg(L.drivers) : QString();
@@ -402,8 +474,11 @@ void drawBox(DiagramPainter &d, const Layout &L, const EnclosureDrawOptions &opt
                   encgeo::mm(H) + QStringLiteral(" mm"), d.muted(), Side::Right);
     }
 
+    // A volume that found no room in the drawing is written with the size.
+    const QString sizeLine = unplaced.isEmpty() ? L.sizeNote()
+        : unplaced.join(QStringLiteral(", ")) + QStringLiteral("; ") + L.sizeNote();
     notes(d, QRectF(a.left(), a.bottom() - notesH, notesW, notesH),
-          L.warnings, facts, L.sizeNote(), true);
+          L.warnings, facts, sizeLine, true);
 }
 
 // ── Infinite baffle ──────────────────────────────────────────────

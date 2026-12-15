@@ -1,6 +1,7 @@
 #pragma once
 #include <QObject>
 #include <QColor>
+#include <QFont>
 #include <QString>
 #include <QList>
 
@@ -70,6 +71,16 @@ public:
     // ── Status colours (errors, warnings) ───────────────────────
     QColor statusError() const;
     QColor statusWarn() const;
+    QColor statusOk() const;
+
+    // ── Type ────────────────────────────────────────────────────
+    /// Font stacks for stylesheets. IBM Plex is the house face but is not
+    /// shipped, so every stack names what each platform really has: without
+    /// that, each widget falls back on its own and no two panels match.
+    static QString sansStack();
+    static QString monoStack();
+    static QString serifStack();
+    static QFont   monoFont(double pointSize);   ///< for painted text
 
     // ── Global stylesheet (regenerated on theme change) ─────────
     QString globalStylesheet() const;
@@ -111,5 +122,7 @@ inline QString hex(const QColor &c) { return c.name(QColor::HexRgb); }
 // Tokens: %page%, %panel%, %sunken%, %input%, %inputFocus%, %statusbar%,
 //         %border%, %border2%, %grid%, %text%, %text2%, %muted%,
 //         %disabled%, %unit%, %onAccent%, %accent%, %accentHov%,
-//         %accentLt%, %accentPr%, %error%, %warn%.
+//         %accentLt%, %accentPr%, %error%, %warn%, %ok%.
+// The font names %sans%, %mono% and %serif% expand to the stacks above, and so
+// do the older literal spellings ('IBM Plex Mono',monospace and friends).
 QString themed(const QString &qss);

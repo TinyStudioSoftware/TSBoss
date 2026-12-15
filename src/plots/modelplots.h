@@ -31,6 +31,7 @@ class GroupDelayPlot : public PlotBase
     Q_OBJECT
 public:
     explicit GroupDelayPlot(QWidget *parent = nullptr);
+    QString levelUnit() const override { return QStringLiteral("ms"); }
 protected:
     void paintEvent(QPaintEvent *) override;
 };
@@ -42,6 +43,7 @@ class VoltagePlot : public PlotBase
     Q_OBJECT
 public:
     explicit VoltagePlot(QWidget *parent = nullptr);
+    QString levelUnit() const override { return QStringLiteral("V, A, Ω"); }
 
     /// Which quantities to draw. Voltage, current and impedance share the plot
     /// on screen, where one model is highlighted; on paper several models at
@@ -62,6 +64,7 @@ class ExcursionPlot : public PlotBase
     Q_OBJECT
 public:
     explicit ExcursionPlot(QWidget *parent = nullptr);
+    QString levelUnit() const override { return QStringLiteral("mm"); }
 protected:
     void paintEvent(QPaintEvent *) override;
 };
@@ -72,6 +75,7 @@ class PortVelocityPlot : public PlotBase
     Q_OBJECT
 public:
     explicit PortVelocityPlot(QWidget *parent = nullptr);
+    QString levelUnit() const override { return QStringLiteral("m/s"); }
 protected:
     void paintEvent(QPaintEvent *) override;
 };
@@ -88,11 +92,49 @@ protected:
 };
 
 // ─────────────────────────────────────────────────────────────────
-//  PlotRangeSettings – optional Y-axis overrides for each plot.
+//  PlotRangeSettings – hand-set scale ranges, shared by the plots, the
+//  Advanced Settings dialog and the PDF report. Nothing set = autoscale.
 // ─────────────────────────────────────────────────────────────────
 struct PlotRangeSettings {
     std::optional<double> splMin, splMax;
     std::optional<double> gdMin,  gdMax;
     std::optional<double> voltMin, voltMax;
+    std::optional<double> ampMin,  ampMax;    ///< voltage plot, current scale
+    std::optional<double> ohmMin,  ohmMax;    ///< voltage plot, impedance scale
     std::optional<double> excMin,  excMax;
+    std::optional<double> pvMin,   pvMax;
+    std::optional<double> maxMin,  maxMax;    ///< maximum-SPL plot
+    std::optional<double> freqMin, freqMax;   ///< every plot [Hz]
+
+    /// One scale: the settings keys it is stored under, and its two fields.
+    struct Entry {
+        const char *keyMin, *keyMax;
+        std::optional<double> PlotRangeSettings::*min, PlotRangeSettings::*max;
+    };
+    static const QList<Entry> &entries()
+    {
+        using R = PlotRangeSettings;
+        static const QList<Entry> e = {
+            {"plot/splMin",  "plot/splMax",  &R::splMin,  &R::splMax},
+            {"plot/gdMin",   "plot/gdMax",   &R::gdMin,   &R::gdMax},
+            {"plot/voltMin", "plot/voltMax", &R::voltMin, &R::voltMax},
+            {"plot/ampMin",  "plot/ampMax",  &R::ampMin,  &R::ampMax},
+            {"plot/ohmMin",  "plot/ohmMax",  &R::ohmMin,  &R::ohmMax},
+            {"plot/excMin",  "plot/excMax",  &R::excMin,  &R::excMax},
+            {"plot/pvMin",   "plot/pvMax",   &R::pvMin,   &R::pvMax},
+            {"plot/maxMin",  "plot/maxMax",  &R::maxMin,  &R::maxMax},
+            {"plot/freqMin", "plot/freqMax", &R::freqMin, &R::freqMax},
+        };
+        return e;
+    }
+    static PlotRangeSettings load();   ///< from QSettings
+    void save() const;                 ///< to QSettings (unset ranges are removed)
+
+    /// A pair of fields as a range, or nothing unless both are set.
+    static std::optional<axisscale::Range> pair(const std::optional<double> &lo,
+                                                const std::optional<double> &hi)
+    {
+        if (!lo || !hi || !(*hi > *lo)) return std::nullopt;
+        return axisscale::Range{*lo, *hi};
+    }
 };

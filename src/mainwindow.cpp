@@ -668,19 +668,7 @@ void MainWindow::applyStoredEnvironment()
     const double P  = s.value("env/pressureHPa",  1013.25).toDouble();
     m_enclosure->setSpeedOfSound(calcSpeedOfSound(T, RH, P));
 
-    PlotRangeSettings r;
-    auto load = [&s](const char *kMin, const char *kMax,
-                     std::optional<double> &mn, std::optional<double> &mx) {
-        if (s.contains(kMin) && s.contains(kMax)) {
-            mn = s.value(kMin).toDouble();
-            mx = s.value(kMax).toDouble();
-        }
-    };
-    load("plot/splMin",  "plot/splMax",  r.splMin,  r.splMax);
-    load("plot/gdMin",   "plot/gdMax",   r.gdMin,   r.gdMax);
-    load("plot/voltMin", "plot/voltMax", r.voltMin, r.voltMax);
-    load("plot/excMin",  "plot/excMax",  r.excMin,  r.excMax);
-    m_enclosure->setPlotRanges(r);
+    m_enclosure->setPlotRanges(PlotRangeSettings::load());
 }
 
 void MainWindow::showAdvancedSettings()
@@ -755,7 +743,7 @@ void MainWindow::showAdvancedSettings()
 
     // ── Computed speed of sound (read-only) ───────────────────────
     auto *cLbl = new QLabel;
-    cLbl->setObjectName("ResultValue");
+    cLbl->setProperty("role", "key");
     form->addRow("Speed of sound:", cLbl);
 
     auto updateC = [=]{
@@ -779,7 +767,7 @@ void MainWindow::showAdvancedSettings()
     vb->addWidget(note);
 
     // ── Plot Y-axis ranges ────────────────────────────────────────
-    auto *grpPlot = new QGroupBox("Plot Y-axis Ranges");
+    auto *grpPlot = new QGroupBox("Plot Ranges");
     auto *plotForm = new QFormLayout(grpPlot);
     plotForm->setSpacing(6);
 
@@ -832,6 +820,13 @@ void MainWindow::showAdvancedSettings()
     auto rowGd   = mkRangeRow("Group Delay:",  "ms",   0.0, 500.0, 0, cur.gdMin,   cur.gdMax);
     auto rowVolt = mkRangeRow("Voltage:",        "V",   0.0, 500.0, 0, cur.voltMin, cur.voltMax);
     auto rowExc  = mkRangeRow("Excursion:",     "mm",   0.0, 200.0, 1, cur.excMin,  cur.excMax);
+    auto rowPv   = mkRangeRow("Port speed:",   "m/s",   0.0, 200.0, 1, cur.pvMin,   cur.pvMax);
+    auto rowMax  = mkRangeRow("Max SPL:",       "dB", -40.0, 200.0, 0, cur.maxMin,  cur.maxMax);
+    auto rowFreq = mkRangeRow("Frequency:",     "Hz",   5.0, 2000.0, 0, cur.freqMin, cur.freqMax);
+    auto *rangeNote = new QLabel("Quicker: drag the numbers beside a plot. \"Lock scale\"\n"
+                                 "above the plot keeps or releases them.");
+    rangeNote->setObjectName("FormCaption");
+    plotForm->addRow(rangeNote);
 
     vb->addWidget(grpPlot);
 
@@ -868,7 +863,7 @@ void MainWindow::showAdvancedSettings()
         spTemp->setValue(20.0);
         spHum->setValue(50.0);
         spPres->setValue(1013.25);
-        for (auto *row : {&rowSpl, &rowGd, &rowVolt, &rowExc})
+        for (auto *row : {&rowSpl, &rowGd, &rowVolt, &rowExc, &rowPv, &rowMax, &rowFreq})
             row->chk->setChecked(false);
         spDefRs->setValue(50.0);
         spDefV->setValue(1.0);
@@ -901,24 +896,24 @@ void MainWindow::showAdvancedSettings()
             .arg(spPres->value(), 0, 'f', 1),
             8000);
 
-        PlotRangeSettings r;
-        auto applyRow = [&settings](const RangeRow &row,
-                           const char *kMin, const char *kMax,
-                           std::optional<double> &mn, std::optional<double> &mx) {
-            if (row.chk->isChecked()) {
+        // Scales without a row here (current, impedance) keep what was set by
+        // dragging them.
+        PlotRangeSettings r = cur;
+        auto applyRow = [](const RangeRow &row, std::optional<double> &mn, std::optional<double> &mx) {
+            mn.reset(); mx.reset();
+            if (row.chk->isChecked() && row.spMax->value() > row.spMin->value()) {
                 mn = row.spMin->value();
                 mx = row.spMax->value();
-                settings.setValue(kMin, *mn);
-                settings.setValue(kMax, *mx);
-            } else {
-                settings.remove(kMin);
-                settings.remove(kMax);
             }
         };
-        applyRow(rowSpl,  "plot/splMin",  "plot/splMax",  r.splMin,  r.splMax);
-        applyRow(rowGd,   "plot/gdMin",   "plot/gdMax",   r.gdMin,   r.gdMax);
-        applyRow(rowVolt, "plot/voltMin", "plot/voltMax", r.voltMin, r.voltMax);
-        applyRow(rowExc,  "plot/excMin",  "plot/excMax",  r.excMin,  r.excMax);
+        applyRow(rowSpl,  r.splMin,  r.splMax);
+        applyRow(rowGd,   r.gdMin,   r.gdMax);
+        applyRow(rowVolt, r.voltMin, r.voltMax);
+        applyRow(rowExc,  r.excMin,  r.excMax);
+        applyRow(rowPv,   r.pvMin,   r.pvMax);
+        applyRow(rowMax,  r.maxMin,  r.maxMax);
+        applyRow(rowFreq, r.freqMin, r.freqMax);
+        r.save();
         m_enclosure->setPlotRanges(r);
 
         settings.setValue("wizard/defaultRs",    spDefRs->value());
