@@ -1,4 +1,5 @@
 #include "boxmodelio.h"
+#include "bandpassphysics.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -20,6 +21,7 @@ static BoxModel makeFullModel()
     m.Qms = 4.8; m.Re = 3.4; m.mms_g = 155.0; m.BL = 14.2; m.Sd_cm2 = 510.0;
     m.encType = BoxModel::EncType::Bandpass6;
     m.volumeL = 55.0; m.fb = 31.0; m.QL = 8.5;
+    m.boxWidth_mm = 420.0; m.boxHeight_mm = 610.5; m.boxDepth_mm = 388.0;
     m.volumeFront_L = 28.0; m.fbFront = 72.0; m.QLFront = 6.0;
     m.portFrontShape = 1; m.portFrontWidth_mm = 120.0; m.portFrontHeight_mm = 40.0;
     m.portFrontWalls = 2; m.numPortsFront = 2;
@@ -56,6 +58,8 @@ int main()
         check(b.encType == a.encType,                       "roundtrip: encType BP6");
         check(b.volumeL == a.volumeL && b.fb == a.fb && b.QL == a.QL,
                                                             "roundtrip: rear chamber");
+        check(b.boxWidth_mm == 420.0 && b.boxHeight_mm == 610.5 && b.boxDepth_mm == 388.0,
+                                                            "roundtrip: entered inside dimensions");
         check(b.volumeFront_L == a.volumeFront_L && b.fbFront == a.fbFront
               && b.QLFront == a.QLFront,                    "roundtrip: front chamber");
         check(b.portShape == a.portShape && b.portWidth_mm == a.portWidth_mm
@@ -175,6 +179,33 @@ int main()
               && pres.models[1].name == "Second",           "loadTsproj: order preserved");
     }
 
+    // ── 4th-order bandpass: an existing file simulates the port it shows ──
+    // Released builds saved a BP4 with the user's port in the main port*
+    // fields (the Port tab's controls) and whatever happened to be in the
+    // 6th-order portFront* fields — defaults, or leftovers from a spell as a
+    // BP6. No migration is needed: after loading, the simulation must use the
+    // saved Port-tab port and ignore the leftovers.
+    {
+        BoxModel saved = makeFullModel();
+        saved.encType = BoxModel::EncType::Bandpass4;
+        saved.portShape = 0; saved.portWidth_mm = 63.0; saved.numPorts = 2; saved.portFlare = 1;
+        saved.portFrontShape = 1; saved.portFrontWidth_mm = 120.0; saved.portFrontHeight_mm = 40.0;
+        saved.numPortsFront = 3;  saved.portFrontFlare = 2;            // leftovers
+        const LoadResult res = loadTsbox(QJsonDocument(tsboxDocument(saved)).toJson());
+        check(res.ok && res.models.size() == 1, "BP4 file: loads");
+        if (res.ok && res.models.size() == 1) {
+            const BoxModel &b = res.models[0];
+            const pp::ChamberPort port = pp::frontChamberPort(b);
+            const double area = pp::PI * 0.0315 * 0.0315;
+            check(std::fabs(port.area_m2 - area) < 1e-12 && port.count == 2 && port.flare == 1,
+                  "BP4 file: the simulated port is the saved Port-tab port");
+            const double u1 = pp::bandpassPortVelocity(saved, saved.fbFront, 50.0, true);
+            const double u2 = pp::bandpassPortVelocity(b,     b.fbFront,     50.0, true);
+            check(u1 > 0.0 && std::fabs(u1 - u2) <= 1e-12 * u1,
+                  "BP4 file: port air speed is the same after save and load");
+        }
+    }
+
     // ── Legacy (pre-version) files ────────────────────────────────
     {
         // Unversioned vented model the way old builds wrote it.
@@ -196,6 +227,8 @@ int main()
             check(m.volumeL == 40.0 && m.fb == 35.0 && m.QL == 7.0,
                                                             "legacy: chamber defaults");
             check(m.hpfOrder == 0 && m.hpfFreq == 20.0,     "legacy: filter defaults off");
+            check(m.boxWidth_mm == 0.0 && m.boxHeight_mm == 0.0 && m.boxDepth_mm == 0.0,
+                                                            "legacy: no inside dimensions entered");
         } else {
             check(false, "legacy: model count");
         }

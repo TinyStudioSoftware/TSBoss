@@ -288,7 +288,7 @@ inline MaxSplPoint maxPowerAt(const BoxModel &m, double f)
         if (pp::hasBandpassPortVelocityData(m, true))
             pV = solveMaxPower(
                 [&](double P) { return pp::bandpassPortVelocity(m, f, P, true); },
-                pp::chuffLimit(m.portFrontFlare));
+                pp::chuffLimit(pp::frontChamberPort(m).flare));
         if (pp::hasBandpassPortVelocityData(m, false))
             pV = std::min(pV, solveMaxPower(
                 [&](double P) { return pp::bandpassPortVelocity(m, f, P, false); },

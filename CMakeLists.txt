@@ -46,8 +46,8 @@ set(PROJECT_SOURCES
     src/diagrams/diagrampainter.cpp
     src/diagrams/diagramview.h
     src/diagrams/diagramview.cpp
-    src/diagrams/portdiagram.h
-    src/diagrams/portdiagram.cpp
+    src/diagrams/enclosurediagram.h
+    src/diagrams/enclosurediagram.cpp
     src/pdfreport.h
     src/pdfreport.cpp
     src/theme.h
@@ -152,6 +152,11 @@ target_link_libraries(reportsummary_tests PRIVATE Qt6::Core Qt6::Gui)
 target_include_directories(reportsummary_tests PRIVATE src)
 add_test(NAME reportsummary_tests COMMAND reportsummary_tests)
 
+add_executable(enclosuregeometry_tests tests/enclosuregeometry_tests.cpp)
+target_link_libraries(enclosuregeometry_tests PRIVATE Qt6::Core Qt6::Gui)
+target_include_directories(enclosuregeometry_tests PRIVATE src)
+add_test(NAME enclosuregeometry_tests COMMAND enclosuregeometry_tests)
+
 # Cabin-gain environment: correction shape, REW parsing, Helmholtz fit.
 add_executable(cabingain_tests tests/cabingain_tests.cpp)
 target_link_libraries(cabingain_tests PRIVATE Qt6::Core)
@@ -191,13 +196,22 @@ set(PLOT_TEST_SOURCES
     src/pdfreport.cpp
     src/diagrams/diagrampainter.cpp
     src/diagrams/diagramview.cpp
-    src/diagrams/portdiagram.cpp
+    src/diagrams/enclosurediagram.cpp
 )
 
 add_executable(plotrender_tests tests/plotrender_tests.cpp ${PLOT_TEST_SOURCES})
 target_link_libraries(plotrender_tests PRIVATE Qt6::Widgets Qt6::Sql Qt6::PrintSupport)
 target_include_directories(plotrender_tests PRIVATE src)
 add_test(NAME plotrender_tests COMMAND plotrender_tests)
+
+add_executable(enclosurediagram_tests tests/enclosurediagram_tests.cpp
+    src/diagrams/diagrampainter.cpp
+    src/diagrams/enclosurediagram.cpp
+    src/theme.cpp
+)
+target_link_libraries(enclosurediagram_tests PRIVATE Qt6::Widgets)
+target_include_directories(enclosurediagram_tests PRIVATE src)
+add_test(NAME enclosurediagram_tests COMMAND enclosurediagram_tests)
 
 add_executable(pdfreport_tests tests/pdfreport_tests.cpp ${PLOT_TEST_SOURCES})
 target_link_libraries(pdfreport_tests PRIVATE Qt6::Widgets Qt6::Sql Qt6::PrintSupport)

@@ -166,6 +166,70 @@ int main(int argc, char **argv)
         check(html.contains("bgcolor='#0f766e'") && !html.contains("#5eead4", Qt::CaseInsensitive),
               "content: colour chips use the paper-safe colour");
         check(html.contains("<b>M1</b>") && html.contains("<b>M3</b>"), "content: models are numbered");
+
+        // Enclosure drawings: one per model, with its size underneath.
+        check(html.contains("Enclosures, to scale") && html.contains("enc://m0")
+              && html.contains("enc://m2") && !html.contains("enc://m3"),
+              "enclosures: one drawing per model");
+        check(html.contains("mm inside") && html.contains("Port 2 &times; &Oslash; 68") == false
+              && html.contains(QString::fromUtf8("Port 2 × Ø 68 × ")),
+              "enclosures: box size and port size under the drawing");
+        check(html.contains("Line 1.60 m, unfolded") && html.contains("own scale"),
+              "enclosures: a line is unfolded, at its own scale");
+        check(html.contains("The boxes share one scale"), "enclosures: says the boxes share a scale");
+        // A port that cannot fit the assumed box is said under its drawing, in red.
+        BoxModel longPort = makeVented();
+        longPort.portShape = 1; longPort.portWidth_mm = 150.0; longPort.portHeight_mm = 40.0;
+        const QString hp = PdfReport::reportHtml({ longPort }, opts);
+        check(hp.contains("it needs a bend or a deeper box") && hp.contains("<font color='#B91C1C'>Port reaches"),
+              "enclosures: a port that does not fit is flagged in red");
+        check(!hp.contains("The boxes share one scale"), "enclosures: one model, nothing to compare");
+    }
+    {
+        // Entered inside dimensions: stated under the drawing and in the table.
+        check(!html.contains("Inside size (mm)") && !html.contains("mm inside, as entered"),
+              "dimensions: nothing entered, no row and no claim");
+        BoxModel built = makeVented(); built.numDrivers = 1;
+        built.boxWidth_mm = 300.0; built.boxHeight_mm = 450.0; built.boxDepth_mm = 420.0;   // 56.7 L for 50 L
+        const QString hd = PdfReport::reportHtml({ built, makeSealed() }, opts);
+        check(hd.contains("300 &times; 450 &times; 420 mm inside, as entered")
+              && !hd.contains("&asymp; 300 &times; 450"), "dimensions: entered size under the drawing, without the approx sign");
+        check(hd.contains("Inside size (mm)") && hd.contains(">300 &times; 450 &times; 420<"),
+              "dimensions: entered size in the enclosure table");
+        check(hd.contains("These dimensions enclose 56.7 L"), "dimensions: gross volume is noted");
+        BoxModel partial = makeVented(); partial.boxDepth_mm = 300.0;
+        const QString hp2 = PdfReport::reportHtml({ partial }, opts);
+        check(hp2.contains("(depth entered)") && hp2.contains(">auto &times; auto &times; 300<"),
+              "dimensions: a single entered dimension is named, the rest shown as auto");
+        BoxModel tooSmall = built; tooSmall.boxDepth_mm = 200.0;                            // 27 L for 50 L
+        check(PdfReport::reportHtml({ tooSmall }, opts)
+                  .contains("<font color='#B91C1C'>These dimensions enclose 27.0 L, less than"),
+              "dimensions: a box too small for the volume is flagged in red");
+    }
+    {
+        // 4th-order bandpass: its one port is the Port tab's main port. The data
+        // table must print that port (size, count, ends), not the 6th-order
+        // front-port fields a BP4 cannot edit.
+        BoxModel bp4 = base("Bandpass 4th", QColor("#22C55E"));
+        bp4.encType = BoxModel::EncType::Bandpass4;
+        bp4.volumeL = 10.0; bp4.volumeFront_L = 12.0; bp4.fbFront = 65.0; bp4.QLFront = 7.0;
+        bp4.portShape = 0; bp4.portWidth_mm = 63.0; bp4.numPorts = 2; bp4.portFlare = 2;
+        bp4.portFrontShape = 0; bp4.portFrontWidth_mm = 91.0; bp4.numPortsFront = 3;
+        bp4.portFrontFlare = 0;
+        const QString hb = PdfReport::reportHtml({ bp4 }, opts);
+        check(hb.contains("2 &times; &Oslash;63 mm"), "BP4: the table shows the Port tab's port");
+        check(!hb.contains("&Oslash;91") && !hb.contains("3 &times;"),
+              "BP4: the unused 6th-order front-port fields are not printed");
+        check(hb.contains("both flared") && !hb.contains(">straight<"),
+              "BP4: port ends follow the Port tab's flare");
+
+        // 6th order keeps two ports: rear from the main fields, front from its own.
+        BoxModel bp6 = bp4; bp6.encType = BoxModel::EncType::Bandpass6; bp6.fb = 40.0; bp6.QL = 7.0;
+        const QString h6 = PdfReport::reportHtml({ bp6 }, opts);
+        check(h6.contains("2 &times; &Oslash;63 mm") && h6.contains("3 &times; &Oslash;91 mm"),
+              "BP6: the table shows the rear and the front port");
+        check(h6.contains("rear both flared, front straight"),
+              "BP6: port ends named per port when they differ");
     }
     {
         // A sealed-only report: no port plot, no line rows, no set-up table.

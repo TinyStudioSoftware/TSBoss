@@ -20,6 +20,9 @@ QJsonObject modelToJson(const BoxModel &m)
     obj["BL"]        = m.BL;
     obj["Sd_cm2"]    = m.Sd_cm2;
     obj["volumeL"]   = m.volumeL;
+    obj["boxWidth_mm"]  = m.boxWidth_mm;
+    obj["boxHeight_mm"] = m.boxHeight_mm;
+    obj["boxDepth_mm"]  = m.boxDepth_mm;
     {
         const char *s = "sealed";
         switch (m.encType) {
@@ -110,6 +113,10 @@ BoxModel modelFromJson(const QJsonObject &obj)
     m.BL        = obj["BL"].toDouble();
     m.Sd_cm2    = obj["Sd_cm2"].toDouble();
     m.volumeL   = obj["volumeL"].toDouble(40.0);
+    // Entered inside dimensions; absent in older files = not entered.
+    m.boxWidth_mm  = std::max(0.0, obj["boxWidth_mm"].toDouble(0.0));
+    m.boxHeight_mm = std::max(0.0, obj["boxHeight_mm"].toDouble(0.0));
+    m.boxDepth_mm  = std::max(0.0, obj["boxDepth_mm"].toDouble(0.0));
     if (obj.contains("encType")) {
         const QString s = obj["encType"].toString("sealed");
         if      (s == "vented")    m.encType = BoxModel::EncType::Vented;

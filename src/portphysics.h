@@ -37,6 +37,29 @@ inline double portFrontArea_m2(const BoxModel &m)
     return (m.portFrontWidth_mm / 1000.0) * (m.portFrontHeight_mm / 1000.0);
 }
 
+// The port that tunes a bandpass FRONT chamber, as the simulation needs it.
+//
+// Which model fields describe it depends on the order, because it follows
+// the controls the Port tab offers:
+//   BP6 – the dedicated portFront* fields (the tab's FRONT PORT column;
+//         the main port* fields are the rear chamber's port);
+//   BP4 – the box has a single port, and the tab edits it through the main
+//         port* controls, the same ones a vented box uses. portFront* is
+//         not reachable for a BP4 and must not be read for one.
+// portgeo::mainPort / portgeo::frontPort make the same choice for the
+// port-length readout and the enclosure drawing; a test holds them together.
+struct ChamberPort {
+    double area_m2 = 0.0;   ///< cross-section of ONE port
+    int    flare   = 0;     ///< 0 straight, 1 one end flared, 2 both
+    int    count   = 1;     ///< identical ports in parallel
+};
+inline ChamberPort frontChamberPort(const BoxModel &m)
+{
+    if (m.encType == BoxModel::EncType::Bandpass4)
+        return { portArea_m2(m), m.portFlare, std::max(1, m.numPorts) };
+    return { portFrontArea_m2(m), m.portFrontFlare, std::max(1, m.numPortsFront) };
+}
+
 // True when the model has the full set of driver + box data needed
 // for ported simulation.
 inline bool hasPortedData(const BoxModel &m)

@@ -1,7 +1,9 @@
 #include "pdfreport.h"
 #include "enclosurewidget.h"   // BoxModel + the plot classes
 #include "driverdb.h"          // for DriverDatabase
+#include "diagrams/enclosurediagram.h"
 #include "effectivemodel.h"    // the driver the simulations see
+#include "enclosuregeometry.h" // sizes and fit findings under each drawing
 #include "linephysics.h"       // transmission-line geometry readouts
 #include "reportsummary.h"     // per-model figures and findings
 #include "theme.h"
@@ -87,6 +89,24 @@ bool isBandpass(BoxModel::EncType t) {
         || t == BoxModel::EncType::Bandpass6;
 }
 bool isLine(BoxModel::EncType t) { return t == BoxModel::EncType::TransmissionLine; }
+
+// "2 × Ø68 mm" / "1 × 150 × 40 mm" for a table cell. The port comes from
+// portgeo so the table names the same port the Port tab and the drawing do
+// (a 4th-order bandpass keeps its one port in the main port fields).
+QString portCell(const portgeo::PortSpec &p)
+{
+    if (!p.valid) return naCell();
+    const double w = std::round(p.width_m  * 1e6) / 1e3;   // m → mm, free of 1e-13 noise
+    const double h = std::round(p.height_m * 1e6) / 1e3;
+    const QString size = p.shape == 0
+        ? QStringLiteral("&Oslash;%1 mm").arg(trim(w))
+        : QStringLiteral("%1 &times; %2 mm").arg(trim(w), trim(h));
+    return QStringLiteral("%1 &times; %2").arg(p.count).arg(size);
+}
+QString flareText(int f)
+{
+    return f == 2 ? "both flared" : f == 1 ? "one flared" : "straight";
+}
 
 const char *kRed   = "#B91C1C";
 const char *kGreen = "#15803D";
@@ -450,6 +470,130 @@ constexpr double kPlotDpr = 3.0;
 /// Plot height / width when no page is being fitted (reportHtml for tests).
 constexpr double kPlotAspect = 0.53;
 
+// ── Enclosure drawings ───────────────────────────────────────────
+
+constexpr int    kEncCols   = 3;       ///< drawings per row
+constexpr double kEncAspect = 0.60;    ///< height / width of one drawing
+
+/// Size of one drawing in CSS pixels, from the width of the text column.
+QSize enclosureCell(int columnCssWidth)
+{
+    const int w = columnCssWidth / kEncCols - 10;
+    return { w, int(std::lround(w * kEncAspect)) };
+}
+
+EnclosureDrawOptions enclosureOptions(const Entry &e, double maxScale)
+{
+    EnclosureDrawOptions o;
+    o.accent   = e.ink;
+    o.detail   = EnclosureDrawOptions::Detail::Section;
+    // Boxes share one scale; a line is metres long and keeps its own.
+    o.maxScale = isLine(e.raw.encType) ? 0.0 : maxScale;
+    return o;
+}
+
+/// The scale at which every box in the report still fits its cell.
+double sharedEnclosureScale(const QList<Entry> &es, QSize cell)
+{
+    Theme::PrintScope paper;
+    QImage probe(8, 8, QImage::Format_RGB32);
+    QPainter p(&probe);
+    DiagramPainter d(p, QRectF(QPointF(0, 0), cell));
+    double shared = 0.0;
+    for (const Entry &e : es) {
+        if (isLine(e.raw.encType)) continue;
+        const double s = enclosureScale(d, e.raw, enclosureOptions(e, 0.0));
+        if (s > 0.0) shared = shared > 0.0 ? std::min(shared, s) : s;
+    }
+    return shared;
+}
+
+QImage renderEnclosure(const Entry &e, QSize cell, double maxScale)
+{
+    Theme::PrintScope paper;
+    QImage img(cell * kPlotDpr, QImage::Format_RGB32);
+    img.setDevicePixelRatio(kPlotDpr);
+    img.fill(Qt::white);
+    {
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+        DiagramPainter d(p, QRectF(QPointF(0, 0), cell));
+        drawEnclosure(d, e.raw, enclosureOptions(e, maxScale));
+    }
+    img.setDevicePixelRatio(1.0);   // the HTML gives the display size explicitly
+    return img;
+}
+
+/// What stands under a drawing: its size, its ports, and anything that does
+/// not fit (in red).
+QString enclosureCaption(const Entry &e)
+{
+    using ET = BoxModel::EncType;
+    const encgeo::Layout l = encgeo::layoutFor(e.raw);
+    QStringList lines;
+    if (e.raw.encType == ET::TransmissionLine) {
+        if (l.valid)
+            lines << QStringLiteral("Line %1 m, unfolded &middot; own scale").arg(fmt(l.lineLength_m, 2));
+    } else if (e.raw.encType == ET::IB) {
+        lines << QStringLiteral("Infinite baffle: no box");
+    } else if (l.valid) {
+        // Entered dimensions are stated as such; derived ones keep their "≈".
+        QString size = QStringLiteral("%1 &times; %2 &times; %3 mm inside")
+                           .arg(encgeo::mm(l.box.w), encgeo::mm(l.box.h), encgeo::mm(l.box.d));
+        if (l.box.given() == 3) {
+            size += QStringLiteral(", as entered");
+        } else {
+            size.prepend(QStringLiteral("&asymp; "));
+            QStringList own;
+            if (l.box.wGiven) own << QStringLiteral("width");
+            if (l.box.hGiven) own << QStringLiteral("height");
+            if (l.box.dGiven) own << QStringLiteral("depth");
+            if (!own.isEmpty())
+                size += QStringLiteral(" (%1 entered)").arg(own.join(QStringLiteral(" and ")));
+        }
+        lines << size;
+        for (const encgeo::PortView *pv : { &l.frontPort, &l.port })
+            if (pv->present) lines << esc(QStringLiteral("%1 %2").arg(pv->name, pv->sizeText()));
+        for (const QString &f : l.facts) lines << esc(f);
+    }
+    for (const QString &w : l.warnings)
+        lines << QStringLiteral("<font color='%1'>%2</font>").arg(kRed, esc(w));
+    return QStringLiteral("<font color='%1'><b>%2</b></font> %3<br>%4")
+        .arg(e.ink.name(), e.tag, displayName(e), lines.join("<br>"));
+}
+
+/// Every enclosure in section, three to a row.
+QString enclosuresBlock(const QList<Entry> &es, QSize cell)
+{
+    bool anyLine = false, anyBox = false;
+    for (const Entry &e : es) (isLine(e.raw.encType) ? anyLine : anyBox) = true;
+    QString h = QStringLiteral("<h3>Enclosures, to scale</h3><p class='note'>Side sections, front "
+        "on the left. A box is drawn with the inside dimensions entered for it; where none were "
+        "entered, its shape is assumed from the volume (sized to take the driver and port). "
+        "Drivers, ports and their lengths, and chamber splits are drawn at true size.");
+    if (anyBox && es.size() > 1)
+        h += QStringLiteral(" The boxes share one scale, so their sizes compare.");
+    if (anyLine)
+        h += QStringLiteral(" A transmission line is drawn unfolded, at its own scale.");
+    h += QStringLiteral(" Red marks a port or driver that does not fit the box as drawn.</p>");
+
+    h += "<table cellspacing='0' cellpadding='4' width='100%'>";
+    for (int i = 0; i < es.size(); i += kEncCols) {
+        h += "<tr>";
+        for (int c = 0; c < kEncCols; ++c) {
+            const int k = i + c;
+            h += QStringLiteral("<td width='%1%' valign='top'>").arg(100 / kEncCols);
+            if (k < es.size())
+                h += QStringLiteral("<img src='enc://m%1' width='%2' height='%3'><br>%4")
+                         .arg(k).arg(cell.width()).arg(cell.height()).arg(enclosureCaption(es[k]));
+            h += "</td>";
+        }
+        h += "</tr>";
+    }
+    h += "</table>";
+    return h;
+}
+
 template <typename Plot>
 QImage renderPlot(const QList<BoxModel> &models, const PdfReportOptions &o, QSize logical,
                   const std::function<void(Plot &)> &setup = {})
@@ -567,7 +711,7 @@ QString paramTable(const QString &heading, const QList<Row> &rows,
 /// Null when no output device is involved (reportHtml for tests).
 using Measure = std::function<double(const QString &)>;
 
-QString tablesSection(const QList<Entry> &es, const PdfReportOptions &o,
+QString tablesSection(const QList<Entry> &es, const PdfReportOptions &o, QSize enclosureCellSize,
                       const Measure &measure, double pageHeight)
 {
     auto raw = [](std::function<QString(const BoxModel &)> f) {
@@ -575,13 +719,14 @@ QString tablesSection(const QList<Entry> &es, const PdfReportOptions &o,
     };
     auto opt = [](double v, int d) { return v > 0 ? fmt(v, d) : naCell(); };
 
-    const QString intro = "<h2>Model data</h2>" + legendTable(es);
+    const QString intro = "<h2>Model data</h2>" + legendTable(es)
+                        + enclosuresBlock(es, enclosureCellSize);
     QString h = "<div class='pagebreak'></div>" + intro;
 
     // QTextDocument cannot keep a table together, so do it by hand: measure
     // each table and start a new page before one that would not fit. A table
     // taller than a page still flows across pages.
-    double used = measure ? measure(intro) : 0.0;
+    double used = measure ? std::fmod(measure(intro), pageHeight) : 0.0;
     auto place = [&](const QString &table) {
         if (measure) {
             const double ht = measure(table);
@@ -667,6 +812,15 @@ QString tablesSection(const QList<Entry> &es, const PdfReportOptions &o,
             raw([](const BoxModel &m){ return isBandpass(m.encType) ? fmt(m.volumeFront_L, 1) : naCell(); })},
         {"Front tuning (Hz)", "Bandpass: resonance of the front chamber and its port",
             raw([](const BoxModel &m){ return isBandpass(m.encType) ? fmt(m.fbFront, 1) : naCell(); })},
+        // Only what was typed in; the row vanishes when no model has any.
+        {"Inside size (mm)", "Width &times; height &times; depth as entered (auto: worked out from the volume)",
+            raw([](const BoxModel &m) -> QString {
+                const bool box = !isLine(m.encType) && m.encType != BoxModel::EncType::IB;
+                if (!box || !(m.boxWidth_mm > 0 || m.boxHeight_mm > 0 || m.boxDepth_mm > 0)) return naCell();
+                auto dim = [](double v) { return v > 0 ? trim(v) : QStringLiteral("auto"); };
+                return QStringLiteral("%1 &times; %2 &times; %3")
+                    .arg(dim(m.boxWidth_mm), dim(m.boxHeight_mm), dim(m.boxDepth_mm));
+            })},
         {"&alpha; (V<sub>as</sub> / V<sub>b</sub>)", "Sealed: how stiff the box air is next to the suspension",
             raw([](const BoxModel &m){ return m.encType == BoxModel::EncType::Sealed ? fmt(m.alpha, 2) : naCell(); })},
         {"F<sub>c</sub> (Hz)", "Sealed: resonance of the driver in the box",
@@ -677,24 +831,23 @@ QString tablesSection(const QList<Entry> &es, const PdfReportOptions &o,
             raw([](const BoxModel &m) -> QString {
                 if (!(m.encType == BoxModel::EncType::Vented
                    || m.encType == BoxModel::EncType::Bandpass6)) return naCell();
-                const QString size = m.portShape == 0
-                    ? QStringLiteral("&Oslash;%1 mm").arg(trim(m.portWidth_mm))
-                    : QStringLiteral("%1 &times; %2 mm").arg(trim(m.portWidth_mm), trim(m.portHeight_mm));
-                return QStringLiteral("%1 &times; %2").arg(m.numPorts).arg(size);
+                return portCell(portgeo::mainPort(m));
             })},
         {"Front port", "Bandpass: number, shape and inside size",
             raw([](const BoxModel &m) -> QString {
                 if (!isBandpass(m.encType)) return naCell();
-                const QString size = m.portFrontShape == 0
-                    ? QStringLiteral("&Oslash;%1 mm").arg(trim(m.portFrontWidth_mm))
-                    : QStringLiteral("%1 &times; %2 mm").arg(trim(m.portFrontWidth_mm), trim(m.portFrontHeight_mm));
-                return QStringLiteral("%1 &times; %2").arg(m.numPortsFront).arg(size);
+                // A 4th-order box has one port, on the front chamber; the Port
+                // tab keeps it in the main port fields (portgeo::mainPort).
+                return portCell(m.encType == BoxModel::EncType::Bandpass4
+                                    ? portgeo::mainPort(m) : portgeo::frontPort(m));
             })},
         {"Port ends", "Flared ends tolerate a higher air speed",
             raw([](const BoxModel &m) -> QString {
                 if (!hasPort(m.encType)) return naCell();
-                const int f = m.encType == BoxModel::EncType::Bandpass4 ? m.portFrontFlare : m.portFlare;
-                return f == 2 ? "both flared" : f == 1 ? "one flared" : "straight";
+                if (m.encType == BoxModel::EncType::Bandpass6 && m.portFrontFlare != m.portFlare)
+                    return QStringLiteral("rear %1, front %2")
+                        .arg(flareText(m.portFlare), flareText(m.portFrontFlare));
+                return flareText(m.portFlare);      // vented, BP4 and BP6 rear: the main port
             })},
         {"Port 2nd harmonic (Hz)", "Pipe resonance of the port; keep it above the passband",
             raw([](const BoxModel &m){ return (hasPort(m.encType) && m.portF2H > 0) ? fmt(m.portF2H, 0) : naCell(); })},
@@ -891,7 +1044,7 @@ QString buildHtml(const QList<Entry> &es, const PdfReportOptions &opts,
     }
 
     // ── Numbers and glossary ─────────────────────────────────────
-    html += tablesSection(es, opts, measure, pageHeight);
+    html += tablesSection(es, opts, enclosureCell(plotCssWidth), measure, pageHeight);
     html += glossaryBlock();
 
     html += QStringLiteral("</body></html>");
@@ -1032,6 +1185,11 @@ int PdfReport::paintReport(QPaintDevice* device,
     for (const PlotSpec &ps : plots)
         doc.addResource(QTextDocument::ImageResource, QUrl("plot://" + ps.key),
                         renderByKey(ps.key, plotModels, opts, plotSize));
+    const QSize  encCell  = enclosureCell(plotSize.width());
+    const double encScale = sharedEnclosureScale(es, encCell);
+    for (int i = 0; i < es.size(); ++i)
+        doc.addResource(QTextDocument::ImageResource, QUrl(QStringLiteral("enc://m%1").arg(i)),
+                        renderEnclosure(es[i], encCell, encScale));
     doc.documentLayout()->setPaintDevice(device);     // true point sizes
     doc.setHtml(buildHtml(es, opts, plotSize.width(), plotSize.height(),
                           measure, page.height()));

@@ -196,11 +196,19 @@ int main()
         check(bp6.ports.size() == 2 && bp6.ports[0].label == "Front port"
               && bp6.ports[1].label == "Rear port", "BP6: front and rear port checked separately");
         check(std::fabs(bp6.passbandDb - (92.0 + 10.0)) < 1e-9, "bandpass: level from the passband peak");
+        // A BP4's one port is the Port tab's main port: its flare sets the limit,
+        // and the 6th-order front-port fields (not editable for a BP4) do not.
         BoxModel bp4 = makeBP6(); bp4.encType = BoxModel::EncType::Bandpass4;
-        bp4.portFrontFlare = 2;
+        bp4.portFlare = 2; bp4.portFrontFlare = 0;
         const auto s4 = summarise(bp4, 10.0, true);
         check(s4.ports.size() == 1 && s4.ports[0].label == "Port" && s4.ports[0].limit == 28.0,
               "BP4: one port, limit follows its flare");
+        BoxModel bp4b = bp4; bp4b.portFlare = 0; bp4b.portFrontFlare = 2;
+        check(summarise(bp4b, 10.0, true).ports[0].limit == 17.0,
+              "BP4: the 6th-order front-port flare does not set the limit");
+        BoxModel bp4c = bp4; bp4c.portWidth_mm = 40.0;
+        check(summarise(bp4c, 10.0, true).ports[0].speed.value > 2.0 * s4.ports[0].speed.value,
+              "BP4: port air speed follows the Port tab's port size");
     }
 
     if (g_failures) std::printf("\n%d FAILURE(S)\n", g_failures);

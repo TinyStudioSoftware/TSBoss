@@ -156,7 +156,7 @@ inline ModelSummary summarise(const BoxModel &raw, double appliedPower, bool per
         } else if (isBandpass(m)) {
             const bool bp6 = isBP6(m);
             if (pp::hasBandpassPortVelocityData(m, true))
-                addPort(bp6 ? "Front port" : "Port", m.portFrontFlare,
+                addPort(bp6 ? "Front port" : "Port", pp::frontChamberPort(m).flare,
                         [&](double f) { return pp::bandpassPortVelocity(m, f, powerAt(f), true); });
             if (pp::hasBandpassPortVelocityData(m, false))
                 addPort("Rear port", m.portFlare,

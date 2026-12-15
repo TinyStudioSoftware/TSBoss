@@ -89,6 +89,7 @@ private:
     void    clearFields();
     void    updatePortGroup();
     void    updatePortLength();
+    void    updateEnclosureDiagram();
     void    rebuildPortArrangement(bool bp6);  ///< re-home Port-tab blocks per enclosure type
     void    refreshLineShapeRows();            ///< TL round/rect field visibility + area readout
     QColor  nextColor() const;
@@ -130,6 +131,11 @@ private:
     QDoubleSpinBox    *m_volume   = nullptr;
     QLabel            *m_volLabel = nullptr;   ///< "Box Vol:" label — hidden for IB
     QLabel            *m_ibInfinityLbl = nullptr; ///< "∞" big label, shown when IB selected
+    // Optional inside dimensions of the box (0 = "auto": worked out from the
+    // volume). Drawing and fit checks only; sealed, vented and bandpass.
+    QLabel            *m_boxDimsLabel = nullptr;
+    QWidget           *m_boxDimsRow   = nullptr;
+    QDoubleSpinBox    *m_boxW = nullptr, *m_boxH = nullptr, *m_boxD = nullptr;
     // Bandpass front-chamber controls (visible only for BP4/BP6)
     QDoubleSpinBox    *m_volumeFront    = nullptr;
     QLabel            *m_volFrontLabel  = nullptr;
@@ -160,7 +166,8 @@ private:
     QComboBox         *m_portWalls      = nullptr;  ///< rect only: shared walls (0–3)
     QSpinBox          *m_numPorts       = nullptr;
     QComboBox         *m_portFlare      = nullptr;  ///< 0=straight,1=one end,2=both
-    DiagramView       *m_portDiagram    = nullptr;  ///< schematic port cross-section
+    DiagramView       *m_portDiagram    = nullptr;  ///< Port tab: the enclosure in section, to scale
+    DiagramView       *m_encDiagram     = nullptr;  ///< Chambers tab: the same, dimensioned, with findings
     QLabel            *m_portFbLabel    = nullptr;  ///< "fb:" row label in Port tab (hidden for BP)
     QLabel            *m_portQLLabel    = nullptr;  ///< "QL:" row label in Port tab (hidden for BP)
     QLabel            *m_portSectionHdr = nullptr;  ///< "REAR PORT" / "FRONT PORT" context header

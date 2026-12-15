@@ -85,15 +85,19 @@ inline BPCore bandpassCore(const BoxModel &m, double f, bool bp6,
 
     const double rearFb = bp6 ? m.fb : 0.0;
     const double rearQL = bp6 ? m.QL : 0.0;
-    const double ApRear  = std::max(portArea_m2(m),      1e-9);
-    const double ApFront = std::max(portFrontArea_m2(m), 1e-9);
+    // Front port: for a BP4 that is the box's one port, described by the main
+    // port* fields (see pp::frontChamberPort). The rear values below are only
+    // used by a BP6 — a BP4's rear chamber is sealed (rearFb == 0).
+    const ChamberPort front = frontChamberPort(m);
+    const double ApRear  = std::max(portArea_m2(m), 1e-9);
+    const double ApFront = std::max(front.area_m2,  1e-9);
 
     const Cpx ZaRear  = chamberAcousticZ(m.volumeL,       rearFb,    rearQL,
                                          omega, uRear,  ApRear,  m.portFlare,
                                          m.numPorts);
     const Cpx ZaFront = chamberAcousticZ(m.volumeFront_L, m.fbFront, m.QLFront,
-                                         omega, uFront, ApFront, m.portFrontFlare,
-                                         m.numPortsFront);
+                                         omega, uFront, ApFront, front.flare,
+                                         front.count);
     const Cpx Za_total = ZaRear + ZaFront;
 
     const Cpx Ze(Re_eff, 0.0);
@@ -111,8 +115,8 @@ inline BPCore bandpassCore(const BoxModel &m, double f, bool bp6,
                                   omega, uRear,  ApRear,  m.portFlare,
                                   m.numPorts);
     c.frontPort = chamberPortFlow(Sdv, m.volumeFront_L, m.fbFront, m.QLFront,
-                                  omega, uFront, ApFront, m.portFrontFlare,
-                                  m.numPortsFront);
+                                  omega, uFront, ApFront, front.flare,
+                                  front.count);
     c.Zin = Zin;
     return c;
 }
@@ -125,10 +129,11 @@ inline BPSolution bandpassSolve(const BoxModel &m, double f, double power)
     if (bp6 ? !hasBP6Data(m) : !hasBP4Data(m))
         return { Cpx(0.0), Cpx(0.0), Cpx(0.0), m.Re, 0.0, 0.0 };
 
-    const double ApRear  = std::max(portArea_m2(m),      1e-9);
-    const double ApFront = std::max(portFrontArea_m2(m), 1e-9);
+    const ChamberPort front = frontChamberPort(m);
+    const double ApRear  = std::max(portArea_m2(m), 1e-9);
+    const double ApFront = std::max(front.area_m2,  1e-9);
     const int    NRear   = std::max(1, m.numPorts);
-    const int    NFront  = std::max(1, m.numPortsFront);
+    const int    NFront  = front.count;
     constexpr double alpha = 0.5;
 
     double uRear = 0.0, uFront = 0.0;
@@ -195,7 +200,7 @@ inline bool hasBandpassPortVelocityData(const BoxModel &m, bool front)
 {
     const bool bp6 = bpIsBP6(m);
     if (bp6 ? !hasBP6Data(m) : !hasBP4Data(m)) return false;
-    if (front) return portFrontArea_m2(m) > 0.0;
+    if (front) return frontChamberPort(m).area_m2 > 0.0;
     return bp6 && portArea_m2(m) > 0.0;             // BP4 rear is sealed -> no rear port
 }
 

@@ -1264,7 +1264,7 @@ static double pvVelocity(const BoxModel &m, double f, double power, PVKind k)
 static int pvFlare(const BoxModel &m, PVKind k)
 {
     switch (k) {
-        case PVKind::BPFront: return m.portFrontFlare;
+        case PVKind::BPFront: return frontChamberPort(m).flare;
         case PVKind::BPRear:  return m.portFlare;
         case PVKind::Vented:  return m.portFlare;
     }

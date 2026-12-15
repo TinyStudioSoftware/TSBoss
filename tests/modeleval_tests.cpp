@@ -171,6 +171,26 @@ int main()
             check(moved && ok, msg);
         }
 
+        // BP4: Max SPL's port limit comes from the port the Port tab edits (the
+        // main port* fields) — its size and its flare — not from the 6th-order
+        // front-port fields a BP4 cannot reach.
+        {
+            // (Ø50: undersized enough to chuff first, but not so choked that
+            // flaring merely speeds the air up as much as it raises the limit.)
+            BoxModel small = bp4; small.portWidth_mm = 50.0; small.xmax_mm = 40.0;
+            small.portFrontWidth_mm = 150.0;                       // decoy: would never chuff
+            const auto straight = maxPowerAt(small, small.fbFront);
+            check(straight.limiter == MaxSplPoint::Port,
+                  "BP4: a small Port-tab port is what limits Max SPL at tuning");
+            BoxModel flared = small; flared.portFlare = 2;
+            check(maxPowerAt(flared, flared.fbFront).pMax > 1.5 * straight.pMax,
+                  "BP4: flaring the Port-tab port raises the port-limited power");
+            BoxModel decoyFlare = small; decoyFlare.portFrontFlare = 2;
+            check(std::fabs(maxPowerAt(decoyFlare, small.fbFront).pMax - straight.pMax)
+                      <= 1e-9 * straight.pMax,
+                  "BP4: the 6th-order front-port flare does not move the limit");
+        }
+
         // Vented, physically doubled (2 drivers, 2x box, 2 ports) with the same
         // power per driver: each cone does the same work as the lone driver.
         BoxModel v1 = makeVented();

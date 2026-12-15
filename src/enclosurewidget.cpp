@@ -7,7 +7,7 @@
 #include "linephysics.h"
 #include "effectivemodel.h"
 #include "tscalculator.h"
-#include "diagrams/portdiagram.h"
+#include "diagrams/enclosurediagram.h"
 #include "noscrollspinbox.h"
 #include "driverdetailwidget.h"
 #include "cabingain.h"
@@ -987,6 +987,44 @@ void EnclosureWidget::buildUi()
         m_inQLFront = mkWheelSpin(1.0, 30.0, 2, 0.5, "");
         m_inQLFront->setValue(7.0);
 
+        // Inside dimensions (optional). They replace the assumed shape in the
+        // enclosure drawing and its fit checks; the acoustics keep using the
+        // volume. 0 shows as "auto": that one is worked out from the volume.
+        m_boxDimsLabel = new QLabel("INSIDE");
+        m_boxDimsLabel->setStyleSheet(themed(
+            "font-family:'IBM Plex Sans',sans-serif; font-weight:600;"
+            "font-size:8.5pt; color:%accent%; letter-spacing:1.5px;"));
+        m_boxDimsRow = new QWidget;
+        {
+            const QString tip =
+                "Inside width, height and depth of the box, in mm (optional).\n"
+                "Leave any of them on \"auto\" and it is worked out from the volume.\n"
+                "They shape the drawing and its fit checks only: the simulation\n"
+                "always uses the volume. Bandpass: the whole box, both chambers.";
+            m_boxDimsLabel->setToolTip(tip);
+            auto *h = new QHBoxLayout(m_boxDimsRow);
+            h->setContentsMargins(0, 0, 0, 0);
+            h->setSpacing(3);
+            auto mkDim = [&](const QString &axis) {
+                auto *s = mkWheelSpin(0.0, 5000.0, 0, 5.0, QString());
+                s->setPrefix(axis + " ");
+                s->setSpecialValueText(axis + " auto");          // 0 = not entered
+                s->setButtonSymbols(QAbstractSpinBox::NoButtons);
+                s->setAlignment(Qt::AlignCenter);
+                s->setFixedWidth(62);
+                s->setToolTip(tip);
+                h->addWidget(s);
+                return s;
+            };
+            m_boxW = mkDim("W");
+            m_boxH = mkDim("H");
+            m_boxD = mkDim("D");
+            auto *unit = new QLabel("mm");
+            unit->setObjectName("ResultUnit");
+            h->addWidget(unit);
+            h->addStretch();
+        }
+
         // Vented fb/QL (mirrors Port tab, visible only for vented)
         m_chambersFbLabel = new QLabel("fb");
         m_chambersFbLabel->setStyleSheet(themed(
@@ -1171,6 +1209,7 @@ void EnclosureWidget::buildUi()
         form->addRow(m_volFrontLabel, m_volumeFront);
         form->addRow(m_fbFrontLabel,  m_inFbFront);
         form->addRow(m_qlFrontLabel,  m_inQLFront);
+        form->addRow(m_boxDimsLabel,  m_boxDimsRow);
         form->addRow(m_lineLenLabel,   m_lineLength);
         form->addRow(m_lineShapeLbl,   m_lineShape);
         form->addRow(m_lineDiaLabel,   m_lineDiameter);
@@ -1240,7 +1279,8 @@ void EnclosureWidget::buildUi()
         for (auto *spin : {m_volume, m_volumeFront, m_inFbFront, m_inQLFront,
                            m_inFbRearBp, m_inQLRearBp, m_lineLength, m_lineDiameter,
                            m_lineW, m_lineH, m_lineMouth, m_lineMouthW, m_lineMouthH,
-                           m_lineStuffing, m_lineOffset, m_lineOffset2})
+                           m_lineStuffing, m_lineOffset, m_lineOffset2,
+                           m_boxW, m_boxH, m_boxD})
             connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
                     this, &EnclosureWidget::onParamChanged);
         connect(m_lineClosedChk, &QCheckBox::toggled,
@@ -1353,9 +1393,21 @@ void EnclosureWidget::buildUi()
                            static_cast<QWidget*>(m_resWalls),
                            static_cast<QWidget*>(m_resWallsUnit)})
             w->setVisible(false);
+        grid->setRowStretch(8, 1);          // readouts stay packed at the top
         chambersMain->addLayout(grid);
     }
-    chambersMain->addStretch();
+    // The selected enclosure in section, to scale, in the rest of the row.
+    m_encDiagram = new DiagramView;
+    m_encDiagram->setObjectName("encChambersDiagram");
+    m_encDiagram->setMinimumSize(300, 190);
+    m_encDiagram->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    m_encDiagram->setToolTip(
+        "Side section of this enclosure, to scale, front on the left.\n"
+        "The box's shape is assumed from its volume unless you enter the\n"
+        "inside width, height and depth (INSIDE, on the left); the driver, the\n"
+        "port and its length, and the chamber split are drawn at true size.\n"
+        "A port or driver that does not fit that box is shown in red.");
+    chambersMain->addWidget(m_encDiagram, 1);
 
     // ── PORT TAB ──────────────────────────────────────────────────
     m_portTabContent = new QWidget;
@@ -2423,6 +2475,8 @@ void EnclosureWidget::onEncTypeChanged(int index)
         else          m_volLabel->setText("BOX VOL");
     }
     if (m_volume)   m_volume  ->setVisible(!ib && !tl);
+    if (m_boxDimsLabel) m_boxDimsLabel->setVisible(!ib && !tl);     // types that are a box
+    if (m_boxDimsRow)   m_boxDimsRow  ->setVisible(!ib && !tl);
     if (m_lineLenLabel)   m_lineLenLabel  ->setVisible(tl);
     if (m_lineLength)     m_lineLength    ->setVisible(tl);
     if (m_lineMouthLabel) m_lineMouthLabel->setVisible(tl);
@@ -3010,6 +3064,25 @@ void EnclosureWidget::updatePortGroup()
     updatePortLength();
 }
 
+// The selected enclosure, drawn to scale: dimensioned and with its findings on
+// the Chambers tab, as a plain section beside the port controls.
+void EnclosureWidget::updateEnclosureDiagram()
+{
+    if (m_activeIdx < 0 || m_activeIdx >= m_models.size()) {
+        if (m_encDiagram)  m_encDiagram->setDraw(nullptr);
+        if (m_portDiagram) m_portDiagram->setDraw(nullptr);
+        return;
+    }
+    const BoxModel diag = m_models[m_activeIdx];      // copy for the draw callbacks
+    EnclosureDrawOptions full, section;
+    full.accent    = section.accent = diag.color;
+    section.detail = EnclosureDrawOptions::Detail::Section;
+    if (m_encDiagram)
+        m_encDiagram->setDraw([diag, full](DiagramPainter &d){ drawEnclosure(d, diag, full); });
+    if (m_portDiagram)
+        m_portDiagram->setDraw([diag, section](DiagramPainter &d){ drawEnclosure(d, diag, section); });
+}
+
 void EnclosureWidget::updatePortLength()
 {
     auto clearOut = [this]{
@@ -3020,21 +3093,12 @@ void EnclosureWidget::updatePortLength()
         if (m_portSurfAreaLbl) m_portSurfAreaLbl->setText("–");
         if (m_portVolInnerLbl) m_portVolInnerLbl->setText("–");
         if (m_portVolDisplLbl) m_portVolDisplLbl->setText("–");
-        if (m_portDiagram)     m_portDiagram->setDraw(nullptr);
     };
 
+    updateEnclosureDiagram();
     if (!m_portLenLbl) return;
     if (m_activeIdx < 0 || m_activeIdx >= m_models.size()) { clearOut(); return; }
     const auto &m = m_models[m_activeIdx];
-
-    // ── Port / chamber diagram ───────────────────────────────────
-    if (m_portDiagram) {
-        BoxModel diag = m;   // copy for the draw callback
-        if (isBandpass(diag))
-            m_portDiagram->setDraw([diag](DiagramPainter &d){ drawBandpassSection(d, diag); });
-        else
-            m_portDiagram->setDraw([diag](DiagramPainter &d){ drawPortSection(d, diag); });
-    }
 
     // For BP4, use front-chamber tuning with existing rear-port geometry controls
     if (isBP4(m)) {
@@ -3352,6 +3416,9 @@ void EnclosureWidget::onParamChanged()
     model.Qts     = m_inQts->value();
     model.Qes     = m_inQes->value();
     model.volumeL = m_volume->value();
+    if (m_boxW) model.boxWidth_mm  = m_boxW->value();
+    if (m_boxH) model.boxHeight_mm = m_boxH->value();
+    if (m_boxD) model.boxDepth_mm  = m_boxD->value();
     model.Qms     = m_dpQms->value();
     model.Re      = m_dpRe->value();
     model.mms_g   = m_dpMms->value();
@@ -3464,6 +3531,9 @@ void EnclosureWidget::loadModelIntoFields(int index)
     m_inQts->setValue(model.Qts);
     m_inQes->setValue(model.Qes);
     m_volume->setValue(model.volumeL);
+    if (m_boxW) m_boxW->setValue(model.boxWidth_mm);
+    if (m_boxH) m_boxH->setValue(model.boxHeight_mm);
+    if (m_boxD) m_boxD->setValue(model.boxDepth_mm);
 
     m_dpQms->setValue(model.Qms);
     m_dpRe ->setValue(model.Re);
@@ -3559,6 +3629,8 @@ void EnclosureWidget::loadModelIntoFields(int index)
             else          m_volLabel->setText("BOX VOL");
         }
         if (m_volume)   m_volume  ->setVisible(!ib && !tl);
+        if (m_boxDimsLabel) m_boxDimsLabel->setVisible(!ib && !tl);
+        if (m_boxDimsRow)   m_boxDimsRow  ->setVisible(!ib && !tl);
         if (m_lineLenLabel)   m_lineLenLabel  ->setVisible(tl);
         if (m_lineLength)     m_lineLength    ->setVisible(tl);
         if (m_lineMouthLabel) m_lineMouthLabel->setVisible(tl);
@@ -3816,6 +3888,8 @@ void EnclosureWidget::clearFields()
     for (auto *s : {m_inFs, m_inVas, m_inQts, m_inQes})
         s->setValue(0.0);
     m_volume->setValue(40.0);
+    for (auto *s : {m_boxW, m_boxH, m_boxD})
+        if (s) s->setValue(0.0);
     for (auto *s : {m_dpQms, m_dpRe, m_dpMms, m_dpBL, m_dpSd})
         s->setValue(0.0);
     if (m_inAddedMass) {
@@ -3873,6 +3947,7 @@ void EnclosureWidget::clearFields()
     if (m_portInsertPctLbl) m_portInsertPctLbl->setText("0%");
     if (m_inPortBraceSurf) { m_inPortBraceSurf->blockSignals(true); m_inPortBraceSurf->setValue(0.0); m_inPortBraceSurf->blockSignals(false); }
     if (m_portDiagram)     m_portDiagram->setDraw(nullptr);
+    if (m_encDiagram)      m_encDiagram->setDraw(nullptr);
     if (m_portFrontLenLbl)  m_portFrontLenLbl ->setText("–");
     if (m_portFrontAreaLbl) m_portFrontAreaLbl->setText("–");
     if (m_portFrontSurfAreaLbl) m_portFrontSurfAreaLbl->setText("–");

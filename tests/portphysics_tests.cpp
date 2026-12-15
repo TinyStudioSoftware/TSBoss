@@ -1,7 +1,7 @@
 #include "portphysics.h"
 #include "bandpassphysics.h"
 #include "bandpassalign.h"
-#include "diagrams/portdiagram.h"
+#include "portgeometry.h"
 #include <cstdio>
 #include <cmath>
 #include <vector>
@@ -28,19 +28,23 @@ static BoxModel makeModel() {
 
 static const std::vector<double> kFreqs = {20, 25, 32, 40, 60, 100, 1000};
 
+// A 4th-order bandpass has ONE port, on its front chamber. The Port tab edits
+// it through the main port* controls, so those fields describe it.
 static BoxModel makeBP4() {
     BoxModel m = makeModel();
     m.encType = BoxModel::EncType::Bandpass4;
     m.volumeL = 30.0;                                   // rear sealed
     m.volumeFront_L = 40.0; m.fbFront = 60.0; m.QLFront = 7.0;
-    m.portFrontShape = 0; m.portFrontWidth_mm = 100.0; m.numPortsFront = 1; m.portFrontFlare = 0;
+    m.portShape = 0; m.portWidth_mm = 100.0; m.numPorts = 1; m.portFlare = 0;
     return m;
 }
+// 6th order: main port* = the rear chamber's port, portFront* = the front's.
 static BoxModel makeBP6() {
     BoxModel m = makeBP4();
     m.encType = BoxModel::EncType::Bandpass6;
     m.fb = 35.0; m.QL = 7.0;                            // rear vented
     m.portShape = 0; m.portWidth_mm = 80.0; m.numPorts = 1; m.portFlare = 0;
+    m.portFrontShape = 0; m.portFrontWidth_mm = 100.0; m.numPortsFront = 1; m.portFrontFlare = 0;
     return m;
 }
 static const std::vector<double> kBPFreqs = {25, 40, 60, 80, 120};
@@ -135,30 +139,12 @@ int main() {
         check(chuffLimit(2) > chuffLimit(0), "flared chuffing limit exceeds sharp");
     }
 
-    // Port-diagram pure helpers.
+    // Which ends of a port are flared.
     {
-        check(!portFlareOuter(0) && portFlareOuter(1) && portFlareOuter(2),
-              "portFlareOuter: flares for one-end and both-ends");
-        check(!portFlareInner(0) && !portFlareInner(1) && portFlareInner(2),
-              "portFlareInner: inner flares only for both-ends");
-        BoxModel rnd; rnd.portShape = 0; rnd.portWidth_mm = 75.0;
-        check(portFaceLabel(rnd) == "Ø 75 mm", "round face label");
-        BoxModel rect; rect.portShape = 1; rect.portWidth_mm = 80.0; rect.portHeight_mm = 50.0;
-        check(portFaceLabel(rect) == "80 × 50 mm", "rect face label");
-    }
-
-    // Bandpass diagram helpers.
-    {
-        BoxModel bp4; bp4.encType = BoxModel::EncType::Bandpass4;
-        BoxModel bp6; bp6.encType = BoxModel::EncType::Bandpass6;
-        BoxModel v;   v.encType   = BoxModel::EncType::Vented;
-        check(bandpassRearSealed(bp4),  "BP4 rear is sealed");
-        check(!bandpassRearSealed(bp6), "BP6 rear is vented");
-        check(!bandpassRearSealed(v),   "vented is not bandpass-sealed");
-        BoxModel fr;  fr.portFrontShape = 0;  fr.portFrontWidth_mm = 100.0;
-        check(portFaceLabelFront(fr) == "Ø 100 mm", "front round face label");
-        BoxModel frr; frr.portFrontShape = 1; frr.portFrontWidth_mm = 90.0; frr.portFrontHeight_mm = 40.0;
-        check(portFaceLabelFront(frr) == "90 × 40 mm", "front rect face label");
+        check(!portgeo::flaredOuter(0) && portgeo::flaredOuter(1) && portgeo::flaredOuter(2),
+              "flaredOuter: flares for one-end and both-ends");
+        check(!portgeo::flaredInner(0) && !portgeo::flaredInner(1) && portgeo::flaredInner(2),
+              "flaredInner: inner flares only for both-ends");
     }
 
     // portFrontArea_m2: front-port area from the portFront* fields.
@@ -432,15 +418,85 @@ int main() {
                 }
             return true;
         };
-        BoxModel b4two = makeBP4(); b4two.numPortsFront = 2;
-        BoxModel b4fat = makeBP4(); b4fat.portFrontWidth_mm *= std::sqrt(2.0);
-        check(bpSame(b4two, b4fat), "BP4: 2 front ports compress like 1 port of twice the area");
+        BoxModel b4two = makeBP4(); b4two.numPorts = 2;
+        BoxModel b4fat = makeBP4(); b4fat.portWidth_mm *= std::sqrt(2.0);
+        check(bpSame(b4two, b4fat), "BP4: 2 ports compress like 1 port of twice the area");
         BoxModel b6twoF = makeBP6(); b6twoF.numPortsFront = 2;
         BoxModel b6fatF = makeBP6(); b6fatF.portFrontWidth_mm *= std::sqrt(2.0);
         check(bpSame(b6twoF, b6fatF), "BP6: 2 front ports compress like 1 port of twice the area");
         BoxModel b6twoR = makeBP6(); b6twoR.numPorts = 2;
         BoxModel b6fatR = makeBP6(); b6fatR.portWidth_mm *= std::sqrt(2.0);
         check(bpSame(b6twoR, b6fatR), "BP6: 2 rear ports compress like 1 port of twice the area");
+    }
+
+    // ── 4th-order bandpass: the simulation uses the Port tab's port ──────
+    // The Port tab shows a BP4's single port through the main port* controls
+    // and sizes its length from them. The solver used to read the separate
+    // portFront* fields, which a BP4 cannot edit, so port speed, compression
+    // and the chuffing limit ignored what the user had entered.
+    {
+        const double f = 60.0;                     // at the front tuning
+        auto relDiff = [](double a, double b) { return std::fabs(a - b) / std::max(std::fabs(b), 1e-30); };
+        auto u = [&](const BoxModel &b, double P) { return bandpassPortVelocity(b, f, P, true); };
+        auto same = [&](const BoxModel &a, const BoxModel &b) {
+            for (double P : {1.0, 200.0})
+                for (double fr : {40.0, 60.0, 80.0}) {
+                    const auto x = bandpassSolve(a, fr, P), y = bandpassSolve(b, fr, P);
+                    if (std::max({ relDiff(x.uFront, y.uFront), relDiff(x.Zin, y.Zin),
+                                   relDiff(std::abs(x.cone), std::abs(y.cone)),
+                                   relDiff(std::abs(x.frontPort), std::abs(y.frontPort)) }) > 1e-9)
+                        return false;
+                }
+            return true;
+        };
+        const BoxModel base = makeBP4();           // Ø100, 1 port, straight
+
+        BoxModel narrow = base; narrow.portWidth_mm = 50.0;   // a quarter of the area
+        std::printf("     BP4 port speed at 200 W: 100 mm port %.2f m/s, 50 mm port %.2f m/s\n",
+                    u(base, 200.0), u(narrow, 200.0));
+        check(u(narrow, 200.0) > 1.5 * u(base, 200.0),
+              "BP4: a narrower port on the Port tab runs faster");
+        // Same volume velocity through a quarter of the area: 4x the speed, a
+        // little under once the narrow port starts to compress (3.82 here).
+        const double lowRatio = u(narrow, 0.01) / u(base, 0.01);
+        check(lowRatio > 3.5 && lowRatio < 4.0,
+              "BP4: at low power, port speed scales with 1/area of the Port tab's port");
+
+        BoxModel decoy = base;                     // fields a BP4 cannot edit
+        decoy.portFrontShape = 1; decoy.portFrontWidth_mm = 30.0; decoy.portFrontHeight_mm = 20.0;
+        decoy.numPortsFront = 4;  decoy.portFrontFlare = 2;
+        check(same(base, decoy), "BP4: the 6th-order front-port fields change nothing");
+
+        BoxModel slot = base; slot.portShape = 1;  // same area as the 100 mm round port
+        slot.portWidth_mm = 200.0; slot.portHeight_mm = pp::PI * 50.0 * 50.0 / 200.0;
+        check(same(base, slot), "BP4: an equal-area slot port behaves like the round one");
+
+        BoxModel flared = base; flared.portFlare = 2;
+        check(u(flared, 2000.0) > u(base, 2000.0) * 1.001,
+              "BP4: flaring the Port tab's port lowers its compression");
+
+        BoxModel none = base; none.portWidth_mm = 0.0;
+        check(hasBandpassPortVelocityData(base, true) && !hasBandpassPortVelocityData(none, true),
+              "BP4: port-speed data follows the Port tab's port");
+
+        // The port the diagram draws and the Port tab sizes IS the simulated one.
+        BoxModel odd = base; odd.portShape = 1; odd.portWidth_mm = 180.0; odd.portHeight_mm = 35.0;
+        odd.numPorts = 3; odd.portFlare = 1;
+        const auto sim4 = frontChamberPort(odd);
+        const auto geo4 = portgeo::mainPort(odd);
+        check(relDiff(sim4.area_m2, portgeo::area_m2(geo4)) < 1e-12 && sim4.count == geo4.count
+              && sim4.flare == geo4.flare && relDiff(geo4.fb, odd.fbFront) < 1e-12,
+              "BP4: simulated port == the Port tab / diagram port");
+        BoxModel six = makeBP6(); six.portFrontShape = 1; six.portFrontWidth_mm = 150.0;
+        six.portFrontHeight_mm = 40.0; six.numPortsFront = 2; six.portFrontFlare = 2;
+        const auto sim6 = frontChamberPort(six);
+        const auto geo6 = portgeo::frontPort(six);
+        check(relDiff(sim6.area_m2, portgeo::area_m2(geo6)) < 1e-12 && sim6.count == geo6.count
+              && sim6.flare == geo6.flare,
+              "BP6: simulated front port == the Port tab / diagram front port");
+        BoxModel sixDecoy = six; sixDecoy.portWidth_mm = 80.0 * 1.5;      // rear port only
+        check(relDiff(frontChamberPort(sixDecoy).area_m2, sim6.area_m2) < 1e-12,
+              "BP6: the rear port's size does not leak into the front port");
     }
 
     return g_failures == 0 ? 0 : 1;
