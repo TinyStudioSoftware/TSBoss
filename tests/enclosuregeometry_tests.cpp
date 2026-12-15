@@ -97,7 +97,9 @@ int main()
 
         // A baffle too small for what it carries is enlarged; the volume stays.
         const BoxDims same = boxFor(0.025, 0.10, 0.10);
-        check(!same.fitted && same.w == b.w && same.h == b.h && same.d == b.d,
+        // (Within rounding: compilers may fold one of the two cube roots.)
+        check(!same.fitted && std::fabs(same.w - b.w) < 1e-12 && std::fabs(same.h - b.h) < 1e-12
+              && std::fabs(same.d - b.d) < 1e-12,
               "box: the assumed proportions stand when the baffle is big enough");
         const BoxDims wide = boxFor(0.025, 0.30, 0.10);
         std::printf("      25 L, baffle >= 300 wide: %.0f x %.0f x %.0f mm\n", wide.w * 1e3, wide.h * 1e3, wide.d * 1e3);
@@ -299,7 +301,8 @@ int main()
         // ...but an entered dimension is never changed to do it.
         const BoxDims w3 = boxFor(V, 0.50, 0.0, { 0.300, 0.0, 0.0 });
         check(w3.w == 0.300, "entered W: kept even when the baffle needs more");
-        check(boxFor(V, 0.0, 0.0, {}).given() == 0 && boxFor(V, 0.0, 0.0, {}).w == boxFromVolume(V).w,
+        check(boxFor(V, 0.0, 0.0, {}).given() == 0
+              && std::fabs(boxFor(V, 0.0, 0.0, {}).w - boxFromVolume(V).w) < 1e-12,
               "nothing entered: the assumed proportions, as before");
     }
     {

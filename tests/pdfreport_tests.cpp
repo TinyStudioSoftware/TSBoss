@@ -269,7 +269,7 @@ int main(int argc, char **argv)
             for (int y = 0; y < img.height() - 60; y += 7)
                 for (int x = 0; x < img.width(); x += 7)
                     if (img.pixel(x, y) != QColor(Qt::white).rgb()) ++n;
-            return n > 200;
+            return n > 20;          // one line of text is enough; blank paper has none
         };
         const int pages = PdfReport::paintReport(&img, [&] {
             if (inked()) ++inkedPages;

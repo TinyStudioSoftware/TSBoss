@@ -719,6 +719,31 @@ QString paramTable(const QString &heading, const QList<Row> &rows,
 /// Null when no output device is involved (reportHtml for tests).
 using Measure = std::function<double(const QString &)>;
 
+QString glossaryBlock()
+{
+    static const char *terms[][2] = {
+        {"&minus;3 dB point", "The frequency where the output has fallen 3 dB below the passband "
+                              "&mdash; a practical measure of how low the system plays."},
+        {"Tuning (f<sub>b</sub>)", "The frequency at which a port and the air in the box resonate. "
+                                   "Around it the port does most of the work and the cone barely moves."},
+        {"Q<sub>tc</sub>", "Damping of a sealed system. About 0.7 is flat; higher values give a bass "
+                           "hump and looser bass, lower values an earlier, gentler roll-off."},
+        {"X<sub>max</sub> / X<sub>lim</sub>", "X<sub>max</sub> is the travel the driver handles cleanly; "
+                           "beyond it distortion rises quickly. X<sub>lim</sub> is where parts may collide."},
+        {"Port air speed", "Fast air in a port turns turbulent and becomes audible as chuffing. Larger "
+                           "or flared ports keep the speed down."},
+        {"Sensitivity", "Sound level at 1 m for 1 W of input in the passband. Every doubling of power "
+                        "adds 3 dB."},
+        {"Group delay", "The time a frequency spends in the system. Large, peaky values in the bass "
+                        "are heard as slow or boomy notes."},
+    };
+    QString h = "<h3>Terms used</h3><table cellspacing='0' cellpadding='3' width='100%'>";
+    for (const auto &t : terms)
+        h += QStringLiteral("<tr><td width='120'><b>%1</b></td><td>%2</td></tr>").arg(t[0], t[1]);
+    h += "</table>";
+    return h;
+}
+
 QString tablesSection(const QList<Entry> &es, const PdfReportOptions &o, QSize enclosureCellSize,
                       const Measure &measure, double pageHeight)
 {
@@ -956,31 +981,7 @@ QString tablesSection(const QList<Entry> &es, const PdfReportOptions &o, QSize e
             [](const Entry &e){ return e.sum.ratedPowerW > 0 ? trim(e.sum.ratedPowerW) : naCell(); }},
     };
     place(paramTable("Results", results, es));
-    return h;
-}
-
-QString glossaryBlock()
-{
-    static const char *terms[][2] = {
-        {"&minus;3 dB point", "The frequency where the output has fallen 3 dB below the passband "
-                              "&mdash; a practical measure of how low the system plays."},
-        {"Tuning (f<sub>b</sub>)", "The frequency at which a port and the air in the box resonate. "
-                                   "Around it the port does most of the work and the cone barely moves."},
-        {"Q<sub>tc</sub>", "Damping of a sealed system. About 0.7 is flat; higher values give a bass "
-                           "hump and looser bass, lower values an earlier, gentler roll-off."},
-        {"X<sub>max</sub> / X<sub>lim</sub>", "X<sub>max</sub> is the travel the driver handles cleanly; "
-                           "beyond it distortion rises quickly. X<sub>lim</sub> is where parts may collide."},
-        {"Port air speed", "Fast air in a port turns turbulent and becomes audible as chuffing. Larger "
-                           "or flared ports keep the speed down."},
-        {"Sensitivity", "Sound level at 1 m for 1 W of input in the passband. Every doubling of power "
-                        "adds 3 dB."},
-        {"Group delay", "The time a frequency spends in the system. Large, peaky values in the bass "
-                        "are heard as slow or boomy notes."},
-    };
-    QString h = "<h3>Terms used</h3><table cellspacing='0' cellpadding='3' width='100%'>";
-    for (const auto &t : terms)
-        h += QStringLiteral("<tr><td width='120'><b>%1</b></td><td>%2</td></tr>").arg(t[0], t[1]);
-    h += "</table>";
+    place(glossaryBlock());          // kept whole too: no page with its last two lines
     return h;
 }
 
@@ -1053,7 +1054,6 @@ QString buildHtml(const QList<Entry> &es, const PdfReportOptions &opts,
 
     // ── Numbers and glossary ─────────────────────────────────────
     html += tablesSection(es, opts, enclosureCell(plotCssWidth), measure, pageHeight);
-    html += glossaryBlock();
 
     html += QStringLiteral("</body></html>");
     return html;

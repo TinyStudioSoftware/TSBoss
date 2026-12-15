@@ -180,7 +180,21 @@ int main(int argc, char **argv)
         std::printf("      warning-colour pixels: fits %d, tight %d, too long %d\n", rOk, rTight, rSlot);
         check(rOk == 0, "a port that fits is drawn without the warning colour");
         check(rTight > 40 && rSlot > 40, "a port that does not fit is drawn in the warning colour");
-        check(near(render(tight, Detail::Full), red) > rTight, "the full view also says why, in words");
+        // The words stand under the drawing. Look there, and for reddish ink
+        // rather than the exact colour: how solid small text comes out depends
+        // on the fonts of the machine.
+        auto redWords = [](const QImage &img) {
+            int n = 0;
+            for (int y = img.height() * 3 / 4; y < img.height(); ++y)
+                for (int x = 0; x < img.width(); ++x) {
+                    const QColor q(img.pixel(x, y));
+                    if (q.red() - q.green() > 30 && q.red() - q.blue() > 30) ++n;
+                }
+            return n;
+        };
+        const int wOk = redWords(render(ok, Detail::Full)), wTight = redWords(render(tight, Detail::Full));
+        std::printf("      reddish pixels in the notes: fits %d, tight %d\n", wOk, wTight);
+        check(wOk == 0 && wTight > 40, "the full view also says why, in words");
         // A box too shallow for the driver is said in words on the full view only.
         check(near(render(sealed(5.0), Detail::Full), red) > 40 && near(render(sealed(5.0), Detail::Section), red) == 0,
               "a box too shallow for the driver is flagged in the full view");
