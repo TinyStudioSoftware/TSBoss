@@ -3,6 +3,7 @@
 #include "tscalculator.h"
 #include "driverrecord.h"
 #include "noscrollspinbox.h"
+#include "ui/uikit.h"
 #include <QScrollArea>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -198,14 +199,16 @@ void QuickEntryWidget::buildUi()
         auto *dvcRow = new QHBoxLayout(m_dvcOptions);
         dvcRow->setContentsMargins(18, 0, 0, 0);
         dvcRow->setSpacing(8);
-        m_rbSeries   = new QRadioButton("Series wiring  (Reff = 2·Rₑ)");
-        m_rbParallel = new QRadioButton("Parallel wiring  (Reff = Rₑ/2)");
+        m_rbSeries   = new QRadioButton("Series wiring");
+        m_rbParallel = new QRadioButton("Parallel wiring");
         m_rbSeries->setChecked(true);
         auto *wirGroup = new QButtonGroup(this);
         wirGroup->addButton(m_rbSeries, 0);
         wirGroup->addButton(m_rbParallel, 1);
         dvcRow->addWidget(m_rbSeries);
         dvcRow->addWidget(m_rbParallel);
+        dvcRow->addWidget(ui::text("Connect the coils this way for every measurement, "
+                                   "Rₑ included.", "hint"));
         dvcRow->addStretch();
         m_dvcOptions->setVisible(false);
 
@@ -443,8 +446,10 @@ void QuickEntryWidget::updatePhysicalHints()
     const double Rs    = m_rs->value();
     const QString vu   = voltageUnit();
 
-    // Keep suffix in sync with voltage mode
-    m_Zmin->setSuffix(" " + vu);
+    // Keep suffix in sync with voltage mode. Only when it changes: setSuffix()
+    // rewrites the text, which would cut a number that is still being typed.
+    const QString suffix = " " + vu;
+    if (m_Zmin->suffix() != suffix) m_Zmin->setSuffix(suffix);
 
     const double denom = Vmeas - VZmin;
     if (VZmin > 0 && denom > 0 && Vmeas > 0 && Rs > 0) {

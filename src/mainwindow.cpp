@@ -5,6 +5,7 @@
 #include "datasheetentrywidget.h"
 #include "enclosurewidget.h"
 #include "tswizard.h"
+#include "releasenotes.h"
 #include "theme.h"
 #include "noscrollspinbox.h"
 #include <QApplication>
@@ -332,6 +333,13 @@ void MainWindow::buildSidebar()
     m_dbStatusLbl->setWordWrap(true);
     vb->addWidget(m_dbStatusLbl);
 
+    m_versionBtn = new QPushButton("Version " + QCoreApplication::applicationVersion());
+    m_versionBtn->setFlat(true);
+    m_versionBtn->setCursor(Qt::PointingHandCursor);
+    m_versionBtn->setToolTip("What's new in this version");
+    vb->addWidget(m_versionBtn);
+    connect(m_versionBtn, &QPushButton::clicked, this, &MainWindow::showWhatsNew);
+
     connect(btnEnclosure, &QPushButton::clicked, this, &MainWindow::showEnclosureModel);
     connect(btnDb,        &QPushButton::clicked, this, &MainWindow::showDatabase);
     connect(btnAdvanced,  &QPushButton::clicked, this, &MainWindow::showAdvancedSettings);
@@ -402,8 +410,15 @@ void MainWindow::restyleSidebar()
     }
     if (m_dbStatusLbl) {
         m_dbStatusLbl->setStyleSheet(
-            QString("color:%1; font-size:8pt; padding:10px 14px;")
+            QString("color:%1; font-size:8pt; padding:10px 14px 0 14px;")
                 .arg(hex(t.textMuted())));
+    }
+    if (m_versionBtn) {
+        m_versionBtn->setStyleSheet(
+            QString("QPushButton { background:transparent; border:none; color:%1;"
+                    "  text-align:left; font-size:8pt; padding:6px 14px 12px 16px; }"
+                    "QPushButton:hover { color:%2; }")
+                .arg(hex(t.textMuted()), hex(t.accent())));
     }
 
     // Separator hairlines — keep crisp against the sidebar bg
@@ -483,6 +498,7 @@ void MainWindow::applySidebarState()
     }
     if (m_appSub)      m_appSub->setVisible(exp);
     if (m_dbStatusLbl) m_dbStatusLbl->setVisible(exp);
+    if (m_versionBtn)  m_versionBtn->setVisible(exp);
 
     // Nav button styling — amber-on-hover, accent-on-press, and a left
     // accent bar + bold text marking the current page (checked state).
@@ -928,8 +944,14 @@ void MainWindow::showAdvancedSettings()
     dlg->deleteLater();
 }
 
-void MainWindow::showAbout()
+void MainWindow::showAbout()    { openAboutDialog(false); }
+void MainWindow::showWhatsNew() { openAboutDialog(true); }
+
+void MainWindow::openAboutDialog(bool whatsNew)
 {
+    const QString version  = QCoreApplication::applicationVersion();
+    const QString released = releasenotes::dateOf(version);
+
     auto *dlg = new QDialog(this);
     dlg->setWindowTitle("TSBoss – About");
     dlg->resize(580, 540);
@@ -946,6 +968,8 @@ void MainWindow::showAbout()
 
     mkTab("About",
         "<h3>TSBoss</h3>"
+        "<p><b>Version " + version + "</b>"
+        + (released.isEmpty() ? QString() : " &nbsp;&middot;&nbsp; " + released) + "</p>"
         "<p>Loudspeaker Thiele/Small parameter management and enclosure-modelling tool.</p>"
         "<p><b>What it does:</b></p>"
         "<ul>"
@@ -957,7 +981,7 @@ void MainWindow::showAbout()
         "quick-entry form, and a step-by-step wizard that walks through the "
         "guided impedance measurements and the delta-mass procedure.</li>"
         "<li><b>Enclosure modeller</b> &mdash; compare sealed, vented, "
-        "infinite-baffle and bandpass designs simultaneously, with SPL, group "
+        "infinite-baffle, bandpass and transmission-line designs simultaneously, with SPL, group "
         "delay, power, excursion, port-velocity, impedance and max-SPL plots, "
         "plus a port calculator for round and rectangular ports.</li>"
         "</ul>"
@@ -970,6 +994,8 @@ void MainWindow::showAbout()
         "<p><b>Bugs &amp; feedback:</b><br>"
         "Found a bug, or have a feature request? Email "
         "<a href=\"mailto:wessellemmer@gmail.com\">wessellemmer@gmail.com</a>.</p>");
+
+    mkTab("What's new", releasenotes::html(version));
 
     mkTab("Formulas",
         "<p><b>Formulae implemented:</b><br>"
@@ -1005,6 +1031,8 @@ void MainWindow::showAbout()
         "<p><b>Database page:</b></p>"
         "<p>Ctrl+F &mdash; focus search<br>"
         "Ctrl+click &mdash; select multiple drivers (2&ndash;4) to compare</p>");
+
+    if (whatsNew) tabs->setCurrentIndex(1);
 
     vb->addWidget(tabs);
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Close);

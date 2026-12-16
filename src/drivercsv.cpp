@@ -55,13 +55,20 @@ QString csvField(const QString &raw)
 // 15 significant digits: lossless for any physically meaningful value.
 static QString num(double v) { return QString::number(v, 'g', 15); }
 
+// Rₑ, BL and Lₑ are for the wiring, so a file without it is not complete.
+static QString voiceCoil(const DriverRecord &r)
+{
+    if (!r.isDVC) return QStringLiteral("single");
+    return r.dvcWiring == 1 ? QStringLiteral("dual parallel") : QStringLiteral("dual series");
+}
+
 QString exportCsv(const QList<DriverRecord> &records)
 {
     QString out;
     out += "id,make,model,date,measured_by,"
            "Re,fs,Zmax,f1,f2,deltaM_kg,fo,Dd_m,Zmin,f3,"
            "Z12,R0,Qms,Qes,Qts,mms_kg,Rms,BL,Cms,Sd_m2,Vas_m3,Le,"
-           "Znom,fLe,KLe,Xmax_mm,Xlim_mm,Pe,Hg_mm,Vd_cm3,notes\n";
+           "Znom,fLe,KLe,Xmax_mm,Xlim_mm,Pe,Hg_mm,Vd_cm3,notes,voice_coil\n";
 
     for (const auto &r : records) {
         QStringList f;
@@ -80,7 +87,8 @@ QString exportCsv(const QList<DriverRecord> &records)
           << num(r.Znom) << num(r.fLe)  << num(r.KLe)
           << num(r.Xmax) << num(r.Xlim) << num(r.Pe)
           << num(r.Hg)   << num(r.Vd)
-          << csvField(r.notes);
+          << csvField(r.notes)
+          << voiceCoil(r);
         out += f.join(',') + '\n';
     }
     return out;
@@ -175,6 +183,15 @@ ImportResult importCsv(const QString &text)
         r.Pe     = dbl("pe");
         r.Hg     = dbl("hg_mm");
         r.Vd     = dbl("vd_cm3");
+
+        // Voice coil; older files have no such column
+        const QString coil = str("voice_coil").toLower();
+        if (coil == "dual series" || coil == "dual parallel") {
+            r.isDVC     = true;
+            r.dvcWiring = coil == "dual parallel" ? 1 : 0;
+        } else if (!coil.isEmpty() && coil != "single") {
+            res.issues.append({rowNo, "voice_coil", str("voice_coil")});
+        }
 
         res.records.append(r);
     }

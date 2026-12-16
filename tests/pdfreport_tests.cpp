@@ -160,6 +160,15 @@ int main(int argc, char **argv)
         check(!html.contains("plot://volt"), "content: no combined voltage/current/impedance plot");
         check(html.contains("Line length (m)") && html.contains("Quarter-wave (Hz)"),
               "content: transmission-line rows present for a line model");
+        {
+            BoxModel stuffed = makeLine();
+            stuffed.lineStuffing_kgm3 = 20.0;
+            stuffed.Fc = 0.0;                      // what the page stores for it
+            const QString h = PdfReport::reportHtml({ stuffed }, opts);
+            check(h.contains("quarter-wave&nbsp;damped") && h.contains(" empty)"),
+                  "content: a heavily stuffed line is reported as damped, with the empty figure");
+            check(!html.contains("quarter-wave&nbsp;damped"), "content: other lines keep their figure");
+        }
         check(html.contains("2 drivers, parallel"), "content: driver count and wiring shown");
 
         // Colour key is real colour: filled cells in the paper-safe hue.

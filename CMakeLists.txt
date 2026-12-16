@@ -1,4 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
+# The only place the version number is set: the app, the Windows file details and
+# the installer all take it from here. Describe each release in src/releasenotes.h.
 project(TSBoss VERSION 1.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -13,9 +15,11 @@ set(PROJECT_SOURCES
     src/main.cpp
     src/mainwindow.h
     src/mainwindow.cpp
+    src/releasenotes.h
     src/driverrecord.h
     src/tscalculator.h
     src/tscalculator.cpp
+    src/dualcoil.h
     src/driverdb.h
     src/driverdb.cpp
     src/tswizard.h
@@ -59,11 +63,16 @@ set(PROJECT_SOURCES
     packaging/resources.qrc
 )
 
-# Windows exe / taskbar icon — compiled into the binary via a resource script.
+set_source_files_properties(src/main.cpp PROPERTIES
+    COMPILE_DEFINITIONS "TSBOSS_VERSION=\"${PROJECT_VERSION}\"")
+
+# Windows exe / taskbar icon and version details — compiled into the binary via
+# a resource script.
 if(WIN32)
     enable_language(RC)
     set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} -I${CMAKE_CURRENT_SOURCE_DIR}/packaging")
-    list(APPEND PROJECT_SOURCES packaging/app.rc)
+    configure_file(packaging/app.rc.in ${CMAKE_CURRENT_BINARY_DIR}/app.rc @ONLY)
+    list(APPEND PROJECT_SOURCES ${CMAKE_CURRENT_BINARY_DIR}/app.rc)
 endif()
 
 qt_add_executable(TSBoss
@@ -179,17 +188,43 @@ target_link_libraries(paramcheck_tests PRIVATE Qt6::Core Qt6::Gui)
 target_include_directories(paramcheck_tests PRIVATE src)
 add_test(NAME paramcheck_tests COMMAND paramcheck_tests)
 
+# Two voice coils in series or parallel: the pure logic.
+add_executable(dualcoil_tests tests/dualcoil_tests.cpp)
+target_link_libraries(dualcoil_tests PRIVATE Qt6::Core)
+target_include_directories(dualcoil_tests PRIVATE src)
+add_test(NAME dualcoil_tests COMMAND dualcoil_tests)
+
 # Draggable plot scales and sizing suggestions: the pure logic.
 add_executable(axisscale_tests tests/axisscale_tests.cpp)
 target_link_libraries(axisscale_tests PRIVATE Qt6::Core Qt6::Gui)
 target_include_directories(axisscale_tests PRIVATE src)
 add_test(NAME axisscale_tests COMMAND axisscale_tests)
 
+# Every release is described under About > What's new.
+add_executable(releasenotes_tests tests/releasenotes_tests.cpp)
+target_link_libraries(releasenotes_tests PRIVATE Qt6::Core)
+target_include_directories(releasenotes_tests PRIVATE src)
+target_compile_definitions(releasenotes_tests PRIVATE TSBOSS_VERSION="${PROJECT_VERSION}")
+add_test(NAME releasenotes_tests COMMAND releasenotes_tests)
+
 # Decimal-separator behaviour of the shared spinbox classes (headless).
 add_executable(spinbox_tests tests/spinbox_tests.cpp)
 target_link_libraries(spinbox_tests PRIVATE Qt6::Widgets)
 target_include_directories(spinbox_tests PRIVATE src)
 add_test(NAME spinbox_tests COMMAND spinbox_tests)
+
+# Types into the entry forms key by key (headless).
+add_executable(entryfields_tests tests/entryfields_tests.cpp
+    src/datasheetentrywidget.cpp
+    src/quickentrywidget.cpp
+    src/tswizard.cpp
+    src/tscalculator.cpp
+    src/driverdb.cpp
+    src/theme.cpp
+)
+target_link_libraries(entryfields_tests PRIVATE Qt6::Widgets Qt6::Sql)
+target_include_directories(entryfields_tests PRIVATE src)
+add_test(NAME entryfields_tests COMMAND entryfields_tests)
 
 # Offscreen render smoke test for the plot widgets. Pulls in the widget
 # dependency closure; runs headless via QT_QPA_PLATFORM=offscreen.

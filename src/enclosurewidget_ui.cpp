@@ -749,6 +749,7 @@ QWidget *EnclosureWidget::buildEnclosureTab()
     auto *l = m_lineGrid = new ui::FormGrid(2);
     m_lineStuffing = mkSpin(0.0, 30.0, 1, 1.0, "kg/m³", 0.0);
     m_lineStuffing->setSpecialValueText("none");
+    m_lineStuffing->setObjectName("encLineStuffing");
     l->row("Stuffing", {m_lineStuffing, nullptr},
            "Polyester wool in the line. Smooths the ripples above the quarter-wave\n"
            "frequency. 8 to 16 kg/m³ is typical, 20 and up is heavy.");
@@ -1310,8 +1311,13 @@ void EnclosureWidget::updateResults()
                  "dB", "How uneven the middle of the passband is; 0 is flat"},
                 {"Peak level", num(m->peakSpl, 1), "dB", "Loudest point at 1 m with 1 W"} };
         } else if (isTL(*m)) {
+            const bool damped = m->Fc <= 0.0 && lineResonanceDamped(*m);
             lines = { f3,
-                {"Quarter-wave f¼", num(m->Fc, 1), "Hz", "Lowest resonance of the line"},
+                damped ? Line{"Quarter-wave f¼", "damped", "",
+                              QString("The stuffing absorbs this resonance, so the line has no tuning\n"
+                                      "left to show. Without stuffing it would be %1 Hz.")
+                                  .arg(lineEmptyQuarterWave(*m), 0, 'f', 1)}
+                       : Line{"Quarter-wave f¼", num(m->Fc, 1), "Hz", "Lowest resonance of the line"},
                 spl, eta,
                 {"Line area", num(lineArea_m2(*m) * 1e4, 1), "cm²", "Cross-section at the driver end"},
                 {"Equivalent bore", num(lineThroatDiameter_m(*m) * 1000.0, 0), "mm",
@@ -1487,7 +1493,8 @@ void EnclosureWidget::updateModelList()
         if (isBandpass(m))
             detail = QString("%1 – %2 Hz").arg(m.f3Low, 0, 'f', 0).arg(m.f3High, 0, 'f', 0);
         else if (isVented(m)) detail = QString("down to %1, tuned %2").arg(hz(m.f3), hz(m.fb));
-        else if (isTL(m))     detail = QString("down to %1, f¼ %2").arg(hz(m.f3), hz(m.Fc));
+        else if (isTL(m))     detail = QString("down to %1, f¼ %2").arg(hz(m.f3),
+                                           m.Fc <= 0.0 && lineResonanceDamped(m) ? QString("damped") : hz(m.Fc));
         else                  detail = QString("down to %1, Qtc %2").arg(hz(m.f3),
                                            m.Qtc > 0 ? QString::number(m.Qtc, 'f', 2) : QString("–"));
         auto *item = new QListWidgetItem(m.name);
