@@ -2,4 +2,10 @@
 <qresource prefix="/">
     <file>TSBoss.ico</file>
 </qresource>
+    <qresource prefix="/ui">
+        <file alias="chevron-down.png">ui/chevron-down.png</file>
+        <file alias="chevron-down@2x.png">ui/chevron-down@2x.png</file>
+        <file alias="check.png">ui/check.png</file>
+        <file alias="check@2x.png">ui/check@2x.png</file>
+    </qresource>
 </RCC>

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(TSBoss VERSION 1.4.0 LANGUAGES CXX)
+project(TSBoss VERSION 1.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -34,6 +34,7 @@ set(PROJECT_SOURCES
     src/boxmodelio.h
     src/boxmodelio.cpp
     src/plots/plotsupport.h
+    src/plots/axisscale.h
     src/plots/plotbase.h
     src/plots/plotbase.cpp
     src/plots/modelplots.h
@@ -42,12 +43,15 @@ set(PROJECT_SOURCES
     src/bandpassphysics.h
     src/enclosurewidget.h
     src/enclosurewidget.cpp
+    src/enclosurewidget_ui.cpp
+    src/alignments.h
+    src/ui/uikit.h
     src/diagrams/diagrampainter.h
     src/diagrams/diagrampainter.cpp
     src/diagrams/diagramview.h
     src/diagrams/diagramview.cpp
-    src/diagrams/portdiagram.h
-    src/diagrams/portdiagram.cpp
+    src/diagrams/enclosurediagram.h
+    src/diagrams/enclosurediagram.cpp
     src/pdfreport.h
     src/pdfreport.cpp
     src/theme.h
@@ -106,6 +110,11 @@ target_link_libraries(portphysics_tests PRIVATE Qt6::Core Qt6::Gui)
 target_include_directories(portphysics_tests PRIVATE src)
 add_test(NAME portphysics_tests COMMAND portphysics_tests)
 
+add_executable(linephysics_tests tests/linephysics_tests.cpp)
+target_link_libraries(linephysics_tests PRIVATE Qt6::Core Qt6::Gui)
+target_include_directories(linephysics_tests PRIVATE src)
+add_test(NAME linephysics_tests COMMAND linephysics_tests)
+
 add_executable(drivercsv_tests tests/drivercsv_tests.cpp src/drivercsv.cpp)
 target_link_libraries(drivercsv_tests PRIVATE Qt6::Core)
 target_include_directories(drivercsv_tests PRIVATE src)
@@ -142,6 +151,16 @@ target_link_libraries(modeleval_tests PRIVATE Qt6::Core Qt6::Gui)
 target_include_directories(modeleval_tests PRIVATE src)
 add_test(NAME modeleval_tests COMMAND modeleval_tests)
 
+add_executable(reportsummary_tests tests/reportsummary_tests.cpp)
+target_link_libraries(reportsummary_tests PRIVATE Qt6::Core Qt6::Gui)
+target_include_directories(reportsummary_tests PRIVATE src)
+add_test(NAME reportsummary_tests COMMAND reportsummary_tests)
+
+add_executable(enclosuregeometry_tests tests/enclosuregeometry_tests.cpp)
+target_link_libraries(enclosuregeometry_tests PRIVATE Qt6::Core Qt6::Gui)
+target_include_directories(enclosuregeometry_tests PRIVATE src)
+add_test(NAME enclosuregeometry_tests COMMAND enclosuregeometry_tests)
+
 # Cabin-gain environment: correction shape, REW parsing, Helmholtz fit.
 add_executable(cabingain_tests tests/cabingain_tests.cpp)
 target_link_libraries(cabingain_tests PRIVATE Qt6::Core)
@@ -160,6 +179,12 @@ target_link_libraries(paramcheck_tests PRIVATE Qt6::Core Qt6::Gui)
 target_include_directories(paramcheck_tests PRIVATE src)
 add_test(NAME paramcheck_tests COMMAND paramcheck_tests)
 
+# Draggable plot scales and sizing suggestions: the pure logic.
+add_executable(axisscale_tests tests/axisscale_tests.cpp)
+target_link_libraries(axisscale_tests PRIVATE Qt6::Core Qt6::Gui)
+target_include_directories(axisscale_tests PRIVATE src)
+add_test(NAME axisscale_tests COMMAND axisscale_tests)
+
 # Decimal-separator behaviour of the shared spinbox classes (headless).
 add_executable(spinbox_tests tests/spinbox_tests.cpp)
 target_link_libraries(spinbox_tests PRIVATE Qt6::Widgets)
@@ -168,9 +193,11 @@ add_test(NAME spinbox_tests COMMAND spinbox_tests)
 
 # Offscreen render smoke test for the plot widgets. Pulls in the widget
 # dependency closure; runs headless via QT_QPA_PLATFORM=offscreen.
-add_executable(plotrender_tests
-    tests/plotrender_tests.cpp
+# The plots and the PDF report need the enclosure widget and what it pulls in.
+set(PLOT_TEST_SOURCES
+    packaging/resources.qrc
     src/enclosurewidget.cpp
+    src/enclosurewidget_ui.cpp
     src/plots/plotbase.cpp
     src/plots/modelplots.cpp
     src/boxmodelio.cpp
@@ -181,8 +208,30 @@ add_executable(plotrender_tests
     src/pdfreport.cpp
     src/diagrams/diagrampainter.cpp
     src/diagrams/diagramview.cpp
-    src/diagrams/portdiagram.cpp
+    src/diagrams/enclosurediagram.cpp
 )
+
+add_executable(plotrender_tests tests/plotrender_tests.cpp ${PLOT_TEST_SOURCES})
 target_link_libraries(plotrender_tests PRIVATE Qt6::Widgets Qt6::Sql Qt6::PrintSupport)
 target_include_directories(plotrender_tests PRIVATE src)
 add_test(NAME plotrender_tests COMMAND plotrender_tests)
+
+add_executable(enclosurediagram_tests tests/enclosurediagram_tests.cpp
+    src/diagrams/diagrampainter.cpp
+    src/diagrams/enclosurediagram.cpp
+    src/theme.cpp
+)
+target_link_libraries(enclosurediagram_tests PRIVATE Qt6::Widgets)
+target_include_directories(enclosurediagram_tests PRIVATE src)
+add_test(NAME enclosurediagram_tests COMMAND enclosurediagram_tests)
+
+add_executable(pdfreport_tests tests/pdfreport_tests.cpp ${PLOT_TEST_SOURCES})
+target_link_libraries(pdfreport_tests PRIVATE Qt6::Widgets Qt6::Sql Qt6::PrintSupport)
+target_include_directories(pdfreport_tests PRIVATE src)
+add_test(NAME pdfreport_tests COMMAND pdfreport_tests)
+
+# Drives the real enclosure widget through its own controls (headless).
+add_executable(enclosurewidget_tests tests/enclosurewidget_tests.cpp ${PLOT_TEST_SOURCES})
+target_link_libraries(enclosurewidget_tests PRIVATE Qt6::Widgets Qt6::Sql Qt6::PrintSupport)
+target_include_directories(enclosurewidget_tests PRIVATE src)
+add_test(NAME enclosurewidget_tests COMMAND enclosurewidget_tests)

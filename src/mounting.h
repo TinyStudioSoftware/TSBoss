@@ -29,6 +29,15 @@ inline BoxModel withMounting(BoxModel m)
 {
     if (m.mounting != BoxModel::Mounting::Isobaric)
         return m;
+    // Dual-driver transmission line: the pair is modelled EXPLICITLY (one
+    // driver at each end of the duct, series-coupled electrically inside
+    // linephysics), so the lumped composite transform must not run.
+    // Only the thermal capacity carries over: two voice coils still dissipate.
+    if (m.encType == BoxModel::EncType::TransmissionLine && m.lineDualDriver) {
+        m.pe_W  *= 2.0;
+        m.mounting = BoxModel::Mounting::Normal;
+        return m;
+    }
     m.mms_g *= 2.0;          // coupled moving masses
     if (m.wiringMode == BoxModel::WiringMode::Parallel) {
         m.Re /= 2.0;         // both coils across the full voltage

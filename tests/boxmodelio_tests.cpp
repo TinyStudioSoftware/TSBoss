@@ -1,4 +1,5 @@
 #include "boxmodelio.h"
+#include "bandpassphysics.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -20,6 +21,7 @@ static BoxModel makeFullModel()
     m.Qms = 4.8; m.Re = 3.4; m.mms_g = 155.0; m.BL = 14.2; m.Sd_cm2 = 510.0;
     m.encType = BoxModel::EncType::Bandpass6;
     m.volumeL = 55.0; m.fb = 31.0; m.QL = 8.5;
+    m.boxWidth_mm = 420.0; m.boxHeight_mm = 610.5; m.boxDepth_mm = 388.0;
     m.volumeFront_L = 28.0; m.fbFront = 72.0; m.QLFront = 6.0;
     m.portFrontShape = 1; m.portFrontWidth_mm = 120.0; m.portFrontHeight_mm = 40.0;
     m.portFrontWalls = 2; m.numPortsFront = 2;
@@ -56,6 +58,8 @@ int main()
         check(b.encType == a.encType,                       "roundtrip: encType BP6");
         check(b.volumeL == a.volumeL && b.fb == a.fb && b.QL == a.QL,
                                                             "roundtrip: rear chamber");
+        check(b.boxWidth_mm == 420.0 && b.boxHeight_mm == 610.5 && b.boxDepth_mm == 388.0,
+                                                            "roundtrip: entered inside dimensions");
         check(b.volumeFront_L == a.volumeFront_L && b.fbFront == a.fbFront
               && b.QLFront == a.QLFront,                    "roundtrip: front chamber");
         check(b.portShape == a.portShape && b.portWidth_mm == a.portWidth_mm
@@ -87,6 +91,66 @@ int main()
         check(b.color == a.color,                           "roundtrip: color");
     }
 
+    // ── Transmission-line round-trip ──────────────────────────────
+    {
+        BoxModel a = makeFullModel();
+        a.name    = "Test TL";
+        a.encType = BoxModel::EncType::TransmissionLine;
+        // Non-default value in every line field.
+        a.lineLength_cm = 185.0;  a.lineShape = 1;
+        a.lineDiameter_mm = 135.0;
+        a.lineWidth_mm = 260.0;   a.lineHeight_mm = 140.0;
+        a.lineMouthDiameter_mm = 90.0;
+        a.lineMouthWidth_mm = 180.0; a.lineMouthHeight_mm = 110.0;
+        a.lineStuffing_kgm3 = 12.5;
+        a.lineDriverOffset_pct = 33.5; a.lineDriver2Offset_pct = 12.0;
+        a.lineClosedEnd = 1; a.lineDualDriver = 1; a.lineDualFlip = 1;
+
+        const QJsonObject j = modelToJson(a);
+        const BoxModel b = modelFromJson(j);
+        check(b.encType == BoxModel::EncType::TransmissionLine,
+                                                            "roundtrip TL: encType");
+        check(b.lineLength_cm == a.lineLength_cm && b.lineShape == a.lineShape,
+                                                            "roundtrip TL: length/shape");
+        check(b.lineDiameter_mm == a.lineDiameter_mm
+              && b.lineWidth_mm == a.lineWidth_mm
+              && b.lineHeight_mm == a.lineHeight_mm,        "roundtrip TL: bore");
+        check(b.lineMouthDiameter_mm == a.lineMouthDiameter_mm
+              && b.lineMouthWidth_mm == a.lineMouthWidth_mm
+              && b.lineMouthHeight_mm == a.lineMouthHeight_mm,
+                                                            "roundtrip TL: mouth");
+        check(b.lineStuffing_kgm3 == a.lineStuffing_kgm3,   "roundtrip TL: stuffing");
+        check(b.lineDriverOffset_pct == a.lineDriverOffset_pct
+              && b.lineDriver2Offset_pct == a.lineDriver2Offset_pct,
+                                                            "roundtrip TL: driver positions");
+        check(b.lineClosedEnd == a.lineClosedEnd
+              && b.lineDualDriver == a.lineDualDriver
+              && b.lineDualFlip == a.lineDualFlip,          "roundtrip TL: end mode/dual/flip");
+
+        // Builds that predate encType read the legacy bools: a line must not
+        // masquerade as a vented box or an infinite baffle there.
+        check(j["encType"].toString() == "line",            "TL: encType written as \"line\"");
+        check(!j["isVented"].toBool() && !j["isInfiniteBaffle"].toBool(),
+                                                            "TL: legacy bools stay false");
+
+        // Files written before the line fields existed load the struct defaults.
+        const BoxModel d;
+        const BoxModel old = modelFromJson(QJsonObject{{"name", "Pre-TL"}});
+        check(old.lineLength_cm == d.lineLength_cm && old.lineShape == d.lineShape
+              && old.lineDiameter_mm == d.lineDiameter_mm
+              && old.lineWidth_mm == d.lineWidth_mm
+              && old.lineHeight_mm == d.lineHeight_mm,      "pre-TL file: bore defaults");
+        check(old.lineMouthDiameter_mm == 0.0 && old.lineMouthWidth_mm == 0.0
+              && old.lineMouthHeight_mm == 0.0 && old.lineStuffing_kgm3 == 0.0
+              && old.lineDriverOffset_pct == 0.0 && old.lineDriver2Offset_pct == 0.0,
+                                                            "pre-TL file: straight, empty, end-driven");
+        check(old.lineClosedEnd == 0 && old.lineDualDriver == 0 && old.lineDualFlip == 0,
+                                                            "pre-TL file: open end, single driver");
+
+        QJsonObject bad; bad["lineShape"] = 7;
+        check(modelFromJson(bad).lineShape == 1,            "clamp: lineShape");
+    }
+
     // ── Envelopes carry type + version ────────────────────────────
     {
         const QJsonObject box = tsboxDocument(makeFullModel());
@@ -115,6 +179,33 @@ int main()
               && pres.models[1].name == "Second",           "loadTsproj: order preserved");
     }
 
+    // ── 4th-order bandpass: an existing file simulates the port it shows ──
+    // Released builds saved a BP4 with the user's port in the main port*
+    // fields (the Port tab's controls) and whatever happened to be in the
+    // 6th-order portFront* fields — defaults, or leftovers from a spell as a
+    // BP6. No migration is needed: after loading, the simulation must use the
+    // saved Port-tab port and ignore the leftovers.
+    {
+        BoxModel saved = makeFullModel();
+        saved.encType = BoxModel::EncType::Bandpass4;
+        saved.portShape = 0; saved.portWidth_mm = 63.0; saved.numPorts = 2; saved.portFlare = 1;
+        saved.portFrontShape = 1; saved.portFrontWidth_mm = 120.0; saved.portFrontHeight_mm = 40.0;
+        saved.numPortsFront = 3;  saved.portFrontFlare = 2;            // leftovers
+        const LoadResult res = loadTsbox(QJsonDocument(tsboxDocument(saved)).toJson());
+        check(res.ok && res.models.size() == 1, "BP4 file: loads");
+        if (res.ok && res.models.size() == 1) {
+            const BoxModel &b = res.models[0];
+            const pp::ChamberPort port = pp::frontChamberPort(b);
+            const double area = pp::PI * 0.0315 * 0.0315;
+            check(std::fabs(port.area_m2 - area) < 1e-12 && port.count == 2 && port.flare == 1,
+                  "BP4 file: the simulated port is the saved Port-tab port");
+            const double u1 = pp::bandpassPortVelocity(saved, saved.fbFront, 50.0, true);
+            const double u2 = pp::bandpassPortVelocity(b,     b.fbFront,     50.0, true);
+            check(u1 > 0.0 && std::fabs(u1 - u2) <= 1e-12 * u1,
+                  "BP4 file: port air speed is the same after save and load");
+        }
+    }
+
     // ── Legacy (pre-version) files ────────────────────────────────
     {
         // Unversioned vented model the way old builds wrote it.
@@ -136,6 +227,8 @@ int main()
             check(m.volumeL == 40.0 && m.fb == 35.0 && m.QL == 7.0,
                                                             "legacy: chamber defaults");
             check(m.hpfOrder == 0 && m.hpfFreq == 20.0,     "legacy: filter defaults off");
+            check(m.boxWidth_mm == 0.0 && m.boxHeight_mm == 0.0 && m.boxDepth_mm == 0.0,
+                                                            "legacy: no inside dimensions entered");
         } else {
             check(false, "legacy: model count");
         }

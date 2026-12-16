@@ -4,21 +4,34 @@
 # Qt on PATH. For everyday testing of your own changes, use .\run.ps1 instead
 # (it runs build-win directly and is much faster — no DLL bundling).
 #
-# Closes any running TSBoss first (a running .exe can't be rebuilt/overwritten).
+# Closes TSBoss first if it is running from build-win\ or deploy\ (a running
+# .exe can't be rebuilt/overwritten). An installed TSBoss is left open.
 
 $ErrorActionPreference = 'Stop'
 
-$BuildDir  = 'E:\Projects\TSBoss\build-win'
+# Paths are relative to this script, so the repo can live on any drive.
+$Root      = $PSScriptRoot
+$BuildDir  = Join-Path $Root 'build-win'
 $BuildExe  = Join-Path $BuildDir 'TSBoss.exe'
-$DeployDir = 'E:\Projects\TSBoss\deploy'
+$DeployDir = Join-Path $Root 'deploy'
 $DeployExe = Join-Path $DeployDir 'TSBoss.exe'
 $QtBin     = 'C:\Qt\6.8.3\mingw_64\bin'
 $WinDeploy = Join-Path $QtBin 'windeployqt6.exe'
 
-# 1. Close any running instance (so the build can relink and deploy exe is free)
-$running = Get-Process TSBoss -ErrorAction SilentlyContinue
+# CMake, Ninja and MinGW live under C:\Qt\Tools (not on the system PATH), so
+# put them on PATH for this script only.
+$ToolBins = @('C:\Qt\Tools\CMake_64\bin', 'C:\Qt\Tools\Ninja', 'C:\Qt\Tools\mingw1310_64\bin')
+$env:PATH = (@($ToolBins | Where-Object { Test-Path $_ }) + $env:PATH) -join ';'
+
+# 1. Close the two exes this script writes, if they are running (so the build
+# can relink and the deploy exe can be overwritten). Any other TSBoss — an
+# installed copy, say — does not get in the way, and force-closing it would
+# throw away unsaved work for nothing.
+$ours = @($BuildExe, $DeployExe)
+$running = @(Get-Process TSBoss -ErrorAction SilentlyContinue |
+             Where-Object { $_.Path -and ($ours -contains $_.Path) })
 if ($running) {
-    Write-Host 'Closing running TSBoss...' -ForegroundColor Yellow
+    Write-Host 'Closing running build/deploy copy of TSBoss...' -ForegroundColor Yellow
     $running | Stop-Process -Force
     $running | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue
 }
@@ -38,8 +51,14 @@ Copy-Item $BuildExe $DeployExe -Force
 
 # 3b. Bundle Resources (the Educate button opens the interactive T/S report from
 # a Resources folder next to the exe). Installer picks it up via deploy\*.
+#
+# Replace the destination rather than copy onto it: Copy-Item onto an EXISTING
+# folder nests the source inside it (deploy\Resources\Resources), which shipped
+# every bundled file twice on each run after the first.
 Write-Host 'Copying Resources...' -ForegroundColor Cyan
-Copy-Item 'E:\Projects\TSBoss\Resources' (Join-Path $DeployDir 'Resources') -Recurse -Force
+$DeployRes = Join-Path $DeployDir 'Resources'
+if (Test-Path $DeployRes) { Remove-Item $DeployRes -Recurse -Force }
+Copy-Item (Join-Path $Root 'Resources') $DeployRes -Recurse -Force
 
 # 4. Top up the bundled Qt DLLs/plugins (idempotent — safe to re-run)
 Write-Host 'Running windeployqt...' -ForegroundColor Cyan

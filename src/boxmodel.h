@@ -24,15 +24,54 @@ struct BoxModel
     double  Sd_cm2 = 0.0;
 
     // Enclosure type
-    enum class EncType { Sealed = 0, Vented = 1, IB = 2, Bandpass4 = 3, Bandpass6 = 4 };
+    enum class EncType { Sealed = 0, Vented = 1, IB = 2, Bandpass4 = 3, Bandpass6 = 4,
+                         TransmissionLine = 5 };
     EncType encType = EncType::Sealed;
 
-    // For bandpass: existing volumeL/fb/QL/port* fields refer to the
-    // REAR chamber (sealed for BP4, vented for BP6).  Front-chamber
-    // fields are below (volumeFront_L / fbFront / QLFront / portFront*).
+    // Transmission line (pipe): a duct driven by the driver's rear face —
+    // quarter-wave resonator, "extended baffle" at low f.
+    double  lineLength_cm        = 120.0; ///< Physical duct length [cm]
+    int     lineShape            = 0;     ///< 0 = round, 1 = rectangular (internal W×H)
+    double  lineDiameter_mm      = 100.0; ///< Round: internal diameter at the rear end [mm]
+    double  lineWidth_mm         = 200.0; ///< Rect: internal width [mm]
+    double  lineHeight_mm        = 100.0; ///< Rect: internal height [mm]
+    double  lineMouthDiameter_mm = 0.0;   ///< Round: exit diameter [mm]; 0 = same as line Ø (straight)
+    double  lineMouthWidth_mm    = 0.0;   ///< Rect: exit width [mm]; 0 (either dim) = same as line W×H
+    double  lineMouthHeight_mm   = 0.0;   ///< Rect: exit height [mm]
+    double  lineStuffing_kgm3    = 0.0;   ///< Stuffing density [kg/m³]; 0 = empty pipe
+    double  lineDriverOffset_pct = 0.0;   ///< Driver position from the closed end [% of L]; 0 = at the end
+    int     lineClosedEnd        = 0;     ///< 0 = open far end, 1 = rigid closed end
+    // Isobaric-TL experiment: one driver at EACH end of a closed duct, rears
+    // coupled through the line, both fronts radiating. Modelled explicitly
+    // (mounting::withMounting skips the composite transform for this mode).
+    int     lineDualDriver       = 0;     ///< 1 = drivers at each end (isobaric TL)
+    double  lineDriver2Offset_pct = 0.0;  ///< Driver 2 position, % from ITS end
+    int     lineDualFlip         = 0;     ///< 1 = reverse driver 2 polarity (push-pull)
+
+    // For bandpass: volumeL/fb/QL refer to the REAR chamber (sealed for
+    // BP4, vented for BP6); the front chamber is volumeFront_L / fbFront /
+    // QLFront below.
+    //
+    // Port geometry follows the Port tab's controls:
+    //   BP6 – port* is the rear chamber's port, portFront* the front's;
+    //   BP4 – the box has ONE port (on the front chamber) and the tab edits
+    //         it through the main port* controls, so port* describes it and
+    //         portFront* is unused.
+    // Do not read portFront* directly for a bandpass front port — use
+    // pp::frontChamberPort (simulation) or portgeo::mainPort / frontPort
+    // (length, drawing), which make that choice in one place.
     double  volumeL  = 40.0;
     double  fb       = 35.0;  ///< Port tuning frequency [Hz]  (rear for bandpass)
     double  QL       = 7.0;   ///< Box/port losses Q           (rear for bandpass)
+
+    // Inside dimensions of the box [mm]; 0 = not entered (TSBoss works that
+    // one out from the volume). They shape the enclosure drawing and its fit
+    // checks ONLY — the acoustics always use the volumes. Sealed, vented and
+    // bandpass; for a bandpass they are the whole box (both chambers, depth
+    // without the divider). See encgeo::boxFor.
+    double  boxWidth_mm  = 0.0;
+    double  boxHeight_mm = 0.0;
+    double  boxDepth_mm  = 0.0;
 
     // Bandpass front chamber
     double  volumeFront_L      = 40.0;

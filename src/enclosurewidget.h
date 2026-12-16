@@ -1,4 +1,5 @@
 #pragma once
+#include "alignments.h"
 #include "boxmodel.h"
 #include "driverrecord.h"
 #include "driverdb.h"
@@ -8,24 +9,39 @@
 #include <QWidget>
 #include <QList>
 #include <QColor>
+#include <array>
 #include <optional>
 
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
+class QGridLayout;
 class QPushButton;
 class QRadioButton;
 class QSlider;
 class QSpinBox;
 class QDoubleSpinBox;
 class QLabel;
-class QGroupBox;
 class QListWidget;
+class QStackedWidget;
+class QTabBar;
 class QTabWidget;
+class QTimer;
 
+namespace ui { class FormGrid; class SuggestionButton; }
 
 // ─────────────────────────────────────────────────────────────────
-//  EnclosureWidget – multi-model sealed-box comparison.
+//  EnclosureWidget – design and compare enclosures.
+//
+//  Left:   the models and the files they live in.
+//  Top:    the plots, under one bar with the operating conditions
+//          (applied power, cabin) and the scale locks.
+//  Bottom: Driver | Enclosure | Port settings, and beside them, always in
+//          view whichever tab is open, the results and the drawing.
+//
+//  enclosurewidget_ui.cpp builds the page and moves values between the
+//  fields and the model; enclosurewidget.cpp holds the calculations, the
+//  model list and the files.
 // ─────────────────────────────────────────────────────────────────
 class EnclosureWidget : public QWidget
 {
@@ -52,13 +68,6 @@ private slots:
     void onResetToDriver();
     void onParamChanged();
     void onEncTypeChanged(int index);
-    void onAlignBessel();
-    void onAlignB2();
-    void onAlignB4();
-    void onAlignBP4Flat();
-    void onAlignBP6Flat();
-
-    void onPortShapeChanged(int index);
     void onViewDriverParams();
 
     void onSaveModel();
@@ -71,25 +80,56 @@ protected:
     bool eventFilter(QObject *obj, QEvent *event) override;
 
 private:
-    void    buildUi();
-    void    applyPerDriverMode(bool on);
-    void    refreshAutoName(int index);
+    // ── Building the page (enclosurewidget_ui.cpp) ───────────────
+    void     buildUi();
+    QWidget *buildModelPanel();
+    QWidget *buildPlotPanel();
+    QWidget *buildDriverTab();
+    QWidget *buildEnclosureTab();
+    QWidget *buildPortTab();
+    QWidget *buildResultsPanel();
+    void     buildPortColumn(int i);
+
+    // ── Fields ↔ model ───────────────────────────────────────────
+    BoxModel       *active();
+    const BoxModel *active() const;
+    void    loadModelIntoFields(int index);
+    void    clearFields();
+    void    showFieldsFor(const BoxModel &m);  ///< which fields this enclosure type has
+    void    refreshLineRows(const BoxModel &m);
+    void    syncPortTuning(const BoxModel &m);
+    void    activeModelEdited();   ///< refresh everything shown after ANY change to the active model
+    void    updatePortReadouts();
+    void    updateResults();
+    void    updateSuggestions();
+    void    applySuggestion(int i);
+    void    updateDriverState();
+    void    updateAddedMassHint(const BoxModel &m);
+    void    updateEnclosureDiagram();
     void    lockTsFields();
     void    unlockTsFields();
-    void    recalculate(int index);
-    void    recalculateAll();
-    void    updateOptSealedHint();
-    void    updateParamWarnings();
+    QList<QDoubleSpinBox *> tsFields() const;
+
+    // ── Plots ────────────────────────────────────────────────────
+    enum PlotTab { TabSpl, TabExcursion, TabPortSpeed, TabAmpLoad, TabGroupDelay, TabMaxSpl };
+    PlotBase *plot(int tab) const;
+    void    applyPower(double watts);
+    void    applyPerDriverMode(bool on);
+    void    onPlotTabChanged(int tab);
+    void    onScaleEdited(PlotBase *source, bool done);
+    void    updateScaleLocks();
+    void    updatePlot();
     void    rebuildCabinCombo();          ///< refill + apply the cabin-env selection
     void    onCabinComboChanged(int index);
     void    showCabinManager();
-    void    updatePlot();
+
+    // ── Models ───────────────────────────────────────────────────
+    void    refreshAutoName(int index);
+    void    recalculate(int index);
+    void    recalculateAll();
+    void    updateParamWarnings();
     void    updateModelList();
-    void    loadModelIntoFields(int index);
-    void    clearFields();
-    void    updatePortGroup();
-    void    updatePortLength();
-    void    rebuildPortArrangement(bool bp6);  ///< re-home Port-tab blocks per enclosure type
+    void    setStatus(const QString &text, const char *role = "ok");
     QColor  nextColor() const;
     /// Build a default filename stem from the loaded models:
     /// "Nx_Brand1-Brand2" with hyphens in brand names escaped to underscores.
@@ -105,168 +145,115 @@ private:
     bool               m_updating  = false;
     bool               m_tsLocked  = true;
 
-    // Model list (left panel)
-    QListWidget       *m_modelList = nullptr;
+    // Model panel
+    QListWidget       *m_modelList    = nullptr;
+    QLabel            *m_emptyHint    = nullptr;
+    QLabel            *m_statusLbl    = nullptr;
+    QPushButton       *m_btnExportPdf = nullptr;
 
-    // Driver selection
+    // Driver tab
+    ui::FormGrid      *m_driverGrid      = nullptr;
     QComboBox         *m_driverCombo     = nullptr;
-    QSpinBox          *m_numDrivers      = nullptr;
-    QLabel            *m_numDriversLbl   = nullptr;  ///< "# Drivers:" / "# Pairs:"
-    QComboBox         *m_mounting        = nullptr;  ///< Normal / Isobaric mounting
-    QLabel            *m_isoInfoLbl      = nullptr;  ///< isobaric consequences hint
     QPushButton       *m_btnViewDriver   = nullptr;
-    QLabel            *m_vcTypeLbl       = nullptr;  ///< SVC / DVC wiring label
-
-    // Editable parameters
-    QDoubleSpinBox    *m_inFs   = nullptr;
-    QDoubleSpinBox    *m_inVas  = nullptr;
-    QDoubleSpinBox    *m_inQts  = nullptr;
-    QDoubleSpinBox    *m_inQes  = nullptr;
+    QSpinBox          *m_numDrivers      = nullptr;
+    QLabel            *m_numDriversLbl   = nullptr;  ///< "Quantity" / "Pairs"
+    QLabel            *m_vcTypeLbl       = nullptr;  ///< single / dual voice coil
+    QButtonGroup      *m_wiringGroup     = nullptr;  ///< ids = BoxModel::WiringMode
+    QComboBox         *m_mounting        = nullptr;  ///< Normal / Isobaric mounting
+    QLabel            *m_isoInfoLbl      = nullptr;  ///< what isobaric mounting does
     QDoubleSpinBox    *m_inAddedMass     = nullptr;
     QLabel            *m_addedMassEffLbl = nullptr;
     QComboBox         *m_hpfOrder        = nullptr;  ///< subsonic filter: Off / 12 / 24 dB/oct
     QDoubleSpinBox    *m_hpfFreq         = nullptr;  ///< subsonic corner frequency [Hz]
-    QDoubleSpinBox    *m_volume   = nullptr;
-    QLabel            *m_volLabel = nullptr;   ///< "Box Vol:" label — hidden for IB
-    QLabel            *m_ibInfinityLbl = nullptr; ///< "∞" big label, shown when IB selected
-    // Bandpass front-chamber controls (visible only for BP4/BP6)
-    QDoubleSpinBox    *m_volumeFront    = nullptr;
-    QLabel            *m_volFrontLabel  = nullptr;
-    QDoubleSpinBox    *m_inFbFront      = nullptr;
-    QLabel            *m_fbFrontLabel   = nullptr;
-    QDoubleSpinBox    *m_inQLFront      = nullptr;
-    QLabel            *m_qlFrontLabel   = nullptr;
+    QPushButton       *m_btnEditTs       = nullptr;  ///< checked while the T/S values are editable
+    QPushButton       *m_btnResetTs      = nullptr;
+    QLabel            *m_tsStateLbl      = nullptr;
+    std::optional<DriverRecord> m_driverRecord;      ///< database record of the active model's driver
+    // Thiele/Small values (read-only until unlocked)
+    QDoubleSpinBox *m_inFs  = nullptr, *m_inVas = nullptr, *m_inQts = nullptr, *m_inQes = nullptr;
+    QDoubleSpinBox *m_dpQms = nullptr, *m_dpRe  = nullptr, *m_dpBL  = nullptr;
+    QDoubleSpinBox *m_dpMms = nullptr, *m_dpSd  = nullptr;
 
-    // Enclosure type selector (in Model tab)
-    QComboBox         *m_encType    = nullptr;
+    // Enclosure tab. "Main" is the box, or the rear chamber of a bandpass;
+    // "Front" is a bandpass front chamber. A bandpass shows them in the same
+    // order as the drawing: front on the left.
+    QTabWidget        *m_paramTabs    = nullptr;
+    ui::FormGrid      *m_boxGrid      = nullptr;
+    QComboBox         *m_encType      = nullptr;
+    QLabel            *m_colMain      = nullptr, *m_colFront    = nullptr;  ///< column heads
+    QDoubleSpinBox    *m_volume       = nullptr, *m_volumeFront = nullptr;
+    QDoubleSpinBox    *m_inFb         = nullptr, *m_inFbFront   = nullptr;
+    QDoubleSpinBox    *m_inQL         = nullptr, *m_inQLFront   = nullptr;
+    // Optional inside dimensions of the box (0 = "auto": worked out from the
+    // volume). Drawing and fit checks only; sealed, vented and bandpass.
+    QWidget           *m_boxDimsRow   = nullptr;
+    QDoubleSpinBox    *m_boxW = nullptr, *m_boxH = nullptr, *m_boxD = nullptr;
+    QLabel            *m_boxNote      = nullptr;   ///< infinite baffle: nothing to size
+    // Sizing suggestions (alignments.h)
+    QWidget           *m_suggestGroup = nullptr;
+    std::array<ui::SuggestionButton *, 2> m_suggestBtn{};
+    QList<alignments::Suggestion> m_suggestions;
+    BoxModel           m_suggestFor;               ///< inputs the suggestions were computed for
+    bool               m_suggestValid = false;
+    // Transmission line
+    QComboBox         *m_lineShape    = nullptr;
+    QDoubleSpinBox    *m_lineLength   = nullptr;
+    QDoubleSpinBox    *m_lineDiameter = nullptr, *m_lineW = nullptr, *m_lineH = nullptr;
+    QDoubleSpinBox    *m_lineMouth    = nullptr, *m_lineMouthW = nullptr, *m_lineMouthH = nullptr;
+    QWidget           *m_lineGroup    = nullptr;   ///< second column: fill, driver, far end
+    ui::FormGrid      *m_lineGrid     = nullptr;
+    QDoubleSpinBox    *m_lineStuffing = nullptr;
+    QDoubleSpinBox    *m_lineOffset   = nullptr, *m_lineOffset2 = nullptr;
+    QLabel            *m_lineOffsetInfo = nullptr, *m_lineOffset2Info = nullptr;
+    QComboBox         *m_lineEnd      = nullptr;   ///< open / closed / drivers at each end
+    QCheckBox         *m_lineFlipChk  = nullptr;   ///< reverse driver 2 polarity (dual)
 
-    // Port tab controls
-    QTabWidget        *m_paramTabs      = nullptr;
-    QWidget           *m_portTabContent = nullptr; ///< enabled only when vented
-    QDoubleSpinBox    *m_inFb           = nullptr;
-    QDoubleSpinBox    *m_inQL           = nullptr;
-    QComboBox         *m_portShape      = nullptr;
-    QWidget           *m_portDiamRow    = nullptr; ///< round-port section (shape=0)
-    QWidget           *m_portRectRows   = nullptr; ///< rect-port section  (shape=1)
-    QDoubleSpinBox    *m_inPortDiam     = nullptr;
-    QDoubleSpinBox    *m_inPortWallThick= nullptr; ///< round port wall thickness
-    QDoubleSpinBox    *m_inPortInsert        = nullptr; ///< round port insertion depth into box
-    QSlider           *m_portInsertSlider   = nullptr; ///< 0–100% of computed port length
-    QLabel            *m_portInsertPctLbl   = nullptr;
-    QDoubleSpinBox    *m_inPortBraceSurf    = nullptr; ///< optional extra surface area (bracing) [cm²]
-    QDoubleSpinBox    *m_inPortW        = nullptr;
-    QDoubleSpinBox    *m_inPortH        = nullptr;
-    QComboBox         *m_portWalls      = nullptr;  ///< rect only: shared walls (0–3)
-    QSpinBox          *m_numPorts       = nullptr;
-    QComboBox         *m_portFlare      = nullptr;  ///< 0=straight,1=one end,2=both
-    DiagramView       *m_portDiagram    = nullptr;  ///< schematic port cross-section
-    QLabel            *m_portFbLabel    = nullptr;  ///< "fb:" row label in Port tab (hidden for BP)
-    QLabel            *m_portQLLabel    = nullptr;  ///< "QL:" row label in Port tab (hidden for BP)
-    QLabel            *m_portSectionHdr = nullptr;  ///< "REAR PORT" / "FRONT PORT" context header
-    QWidget           *m_portColControls = nullptr; ///< rear tuning/shape/flare column (col1)
-    QWidget           *m_portDimsBlock   = nullptr; ///< rear dimension rows (round/rect)
-    QWidget           *m_portBraceBlock  = nullptr; ///< rear bracing-surface row
-    QWidget           *m_portColResults  = nullptr; ///< rear results grid column (col3)
-    QWidget           *m_portArrangeHost = nullptr; ///< host whose layout is rebuilt per enclosure type
-    // Front port geometry section (BP6 only)
-    QWidget           *m_frontPortSection  = nullptr;
-    QComboBox         *m_portFrontShape    = nullptr;
-    QComboBox         *m_portFrontFlare    = nullptr;  ///< 0=straight,1=one end,2=both
-    QWidget           *m_portFrontDiamRow  = nullptr;
-    QDoubleSpinBox    *m_inPortFrontDiam   = nullptr;
-    QDoubleSpinBox    *m_inPortFrontWallThick = nullptr; ///< front round port wall thickness
-    QWidget           *m_portFrontRectRows = nullptr;
-    QDoubleSpinBox    *m_inPortFrontW      = nullptr;
-    QDoubleSpinBox    *m_inPortFrontH      = nullptr;
-    QComboBox         *m_portFrontWalls    = nullptr;
-    QSpinBox          *m_numPortsFront          = nullptr;
-    QDoubleSpinBox    *m_inPortFrontInsert      = nullptr;
-    QSlider           *m_portFrontInsertSlider  = nullptr;
-    QLabel            *m_portFrontInsertPctLbl  = nullptr;
-    QDoubleSpinBox    *m_inPortFrontBraceSurf   = nullptr;
-    QLabel            *m_portFrontAreaLbl     = nullptr;
-    QLabel            *m_portFrontSurfAreaLbl = nullptr;
-    QLabel            *m_portFrontVolInnerLbl = nullptr;  ///< front port air volume
-    QLabel            *m_portFrontVolDisplLbl = nullptr;
-    QLabel            *m_portFrontLenLbl      = nullptr;
-    QLabel            *m_portFrontLenEachLbl  = nullptr;  ///< front per-port length
-    QLabel            *m_portFrontF2HLbl      = nullptr;  ///< front 2nd pipe harmonic
-    QLabel            *m_portAreaLbl    = nullptr;
-    QLabel            *m_portSurfAreaLbl= nullptr;  ///< inner lateral surface area
-    QLabel            *m_portVolInnerLbl= nullptr;  ///< air volume inside port bore (all ports)
-    QLabel            *m_portVolDisplLbl= nullptr;  ///< vol displaced in box (round, liters)
-    QLabel            *m_portLenLbl     = nullptr;
-    QLabel            *m_portLenEachLbl = nullptr;  ///< per-port length when >1 port
-    QLabel            *m_portLenEachRowLbl = nullptr; ///< its row label — row hidden for 1 port
-    QLabel            *m_portF2HLbl     = nullptr;  ///< 2nd pipe harmonic frequency
+    // Port tab: one column per port. [0] is the port* fields of the model
+    // (vented box, the one port of a 4th-order bandpass, the REAR port of a
+    // 6th-order one), [1] the portFront* fields (6th-order front port).
+    struct PortColumn {
+        QLabel         *head   = nullptr;
+        QDoubleSpinBox *fb     = nullptr;   ///< mirrors the Enclosure tab
+        QSpinBox       *count  = nullptr;
+        QComboBox      *shape  = nullptr, *flare = nullptr, *walls = nullptr;
+        QDoubleSpinBox *diam   = nullptr;                    ///< round
+        QWidget        *rect   = nullptr;                    ///< rectangular: w and h
+        QDoubleSpinBox *w      = nullptr, *h = nullptr;
+        QDoubleSpinBox *wall   = nullptr;                    ///< round: tube wall
+        QDoubleSpinBox *insert = nullptr;                    ///< round: depth into the box
+        QSlider        *slider = nullptr;                    ///< same, 0–100 % of the length
+        QDoubleSpinBox *brace  = nullptr;                    ///< extra surface [cm²]
+        // readouts
+        QLabel *outHead = nullptr, *outLength = nullptr, *outArea = nullptr;
+        QLabel *outAir  = nullptr, *outDispl  = nullptr, *outSurface = nullptr;
+        QLabel *outPipe = nullptr;
+    };
+    std::array<PortColumn, 2> m_port;
+    ui::FormGrid      *m_portGrid = nullptr;
+    ui::FormGrid      *m_portOut  = nullptr;
 
-    // Chambers tab — rear port tuning (BP6 only: rear chamber is ported)
-    QLabel            *m_fbRearBpLabel = nullptr;
-    QDoubleSpinBox    *m_inFbRearBp    = nullptr;
-    QLabel            *m_qlRearBpLabel = nullptr;
-    QDoubleSpinBox    *m_inQLRearBp    = nullptr;
+    // Results and drawing
+    struct ResultRow { QLabel *label = nullptr, *value = nullptr, *unit = nullptr; };
+    std::array<ResultRow, 7> m_results;
+    QLabel            *m_paramWarnLbl = nullptr;   ///< driver-parameter sanity warnings
+    DiagramView       *m_encDiagram   = nullptr;
 
-    // Chambers tab — vented fb/QL (mirrors Port tab m_inFb/m_inQL for vented mode)
-    QLabel            *m_chambersFbLabel = nullptr;
-    QDoubleSpinBox    *m_chambersFb      = nullptr;
-    QLabel            *m_chambersQLLabel = nullptr;
-    QDoubleSpinBox    *m_chambersQL      = nullptr;
-
-    // Front port section (Port tab, BP6) — fb/QL mirrors Chambers tab m_inFbFront/m_inQLFront
-    QDoubleSpinBox    *m_inFbFrontPort   = nullptr;
-    QDoubleSpinBox    *m_inQLFrontPort   = nullptr;
-
-    // Secondary driver params (locked spinboxes)
-    QDoubleSpinBox *m_dpQms = nullptr, *m_dpRe  = nullptr;
-    QDoubleSpinBox *m_dpBL  = nullptr, *m_dpMms = nullptr, *m_dpSd = nullptr;
-
-    // Computed results
-    QLabel *m_resAlpha  = nullptr;
-    QLabel *m_resFc     = nullptr;
-    QLabel *m_resQtc    = nullptr;
-    QLabel *m_resF3     = nullptr;
-    QLabel *m_resEta    = nullptr;
-    QLabel *m_resSpl    = nullptr;
-    QLabel *m_resLblFc  = nullptr;  ///< "Fc:" label (becomes "fb:" for vented)
-    QLabel *m_resLblQtc = nullptr;  ///< "Qtc:" label (hidden for vented)
-    QLabel *m_statusLbl = nullptr;
-    QLabel *m_paramWarnLbl = nullptr;  ///< driver-parameter sanity warnings (left panel)
-    QPushButton *m_btnExportPdf = nullptr;
-
-    // Plot tabs
-    QTabWidget    *m_plotTabs  = nullptr;
-    ResponsePlot     *m_splPlot  = nullptr;
-    GroupDelayPlot   *m_gdPlot   = nullptr;
-    VoltagePlot      *m_vpPlot   = nullptr;
-    ExcursionPlot    *m_excPlot  = nullptr;
-    PortVelocityPlot *m_pvPlot   = nullptr;
-    MaxSplPlot       *m_maxPlot  = nullptr;
-    // Alignment suggestion buttons (shown below Type combo)
-    QWidget     *m_alignRow      = nullptr;
-    QPushButton *m_btnBessel     = nullptr;
-    QPushButton *m_btnB2         = nullptr;
-    QPushButton *m_btnB4         = nullptr;
-    QPushButton *m_btnBP4        = nullptr;
-    QPushButton *m_btnBP6        = nullptr;
-    QLabel      *m_lblOptSealed  = nullptr;
-    QDoubleSpinBox   *m_power     = nullptr;
-    QDoubleSpinBox   *m_excPower  = nullptr;
-    QDoubleSpinBox   *m_pvPower   = nullptr;
-    QDoubleSpinBox   *m_splPower  = nullptr;
-    QComboBox        *m_cabinCombo = nullptr;  ///< SPL tab: Off / env… / Manage
-
-    // Multi-driver wiring mode controls (in ndRow next to # Drivers)
-    QButtonGroup     *m_wiringGroup       = nullptr;
-    QRadioButton     *m_wiringBtnSeries   = nullptr;
-    QRadioButton     *m_wiringBtnParallel = nullptr;
-    QRadioButton     *m_wiringBtnSeparate = nullptr;
-
-    // Per-driver / Total radio pairs — one set per power tab, all synced.
-    // The member points at the "Per Driver" radio; "Total" is its group sibling.
-    QRadioButton     *m_perDriverPower    = nullptr;  ///< SPL tab
-    QRadioButton     *m_perDriverPowerVolt = nullptr; ///< Voltage tab
-    QRadioButton     *m_perDriverPowerExc  = nullptr; ///< Excursion tab
-    QRadioButton     *m_perDriverPowerPV   = nullptr; ///< Port Velocity tab
+    // Plots
+    QTabBar           *m_plotTabs  = nullptr;      ///< PlotTab order
+    QStackedWidget    *m_plotStack = nullptr;
+    ResponsePlot      *m_splPlot   = nullptr;
+    GroupDelayPlot    *m_gdPlot    = nullptr;
+    VoltagePlot       *m_vpPlot    = nullptr;
+    ExcursionPlot     *m_excPlot   = nullptr;
+    PortVelocityPlot  *m_pvPlot    = nullptr;
+    MaxSplPlot        *m_maxPlot   = nullptr;
+    QWidget           *m_powerBox  = nullptr;      ///< applied power, per driver / total
+    QLabel            *m_powerNote = nullptr;      ///< shown instead where power plays no part
+    QDoubleSpinBox    *m_power     = nullptr;
+    QRadioButton      *m_perDriver = nullptr;
+    QWidget           *m_cabinBox  = nullptr;      ///< SPL only
+    QComboBox         *m_cabinCombo = nullptr;     ///< Off / env… / Manage
+    QCheckBox         *m_lockLevel = nullptr, *m_lockFreq = nullptr;
 
     QList<int>         m_driverIds;
     PlotRangeSettings  m_plotRanges;
