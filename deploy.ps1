@@ -49,16 +49,17 @@ if (-not (Test-Path $DeployDir)) { New-Item -ItemType Directory -Path $DeployDir
 Write-Host 'Copying latest exe into deploy...' -ForegroundColor Cyan
 Copy-Item $BuildExe $DeployExe -Force
 
-# 3b. Bundle Resources (the Educate button opens the interactive T/S report from
-# a Resources folder next to the exe). Installer picks it up via deploy\*.
-#
-# Replace the destination rather than copy onto it: Copy-Item onto an EXISTING
-# folder nests the source inside it (deploy\Resources\Resources), which shipped
-# every bundled file twice on each run after the first.
+# 3b. Bundle Resources: only what the app opens, named one by one. The folder
+# also holds working files (papers, driver lists) that must not be shipped, so
+# never copy it whole. Installer picks this up via deploy\*.
+$Shipped = @('Thiele-Small Report (interactive).html')   # the Educate button
 Write-Host 'Copying Resources...' -ForegroundColor Cyan
 $DeployRes = Join-Path $DeployDir 'Resources'
 if (Test-Path $DeployRes) { Remove-Item $DeployRes -Recurse -Force }
-Copy-Item (Join-Path $Root 'Resources') $DeployRes -Recurse -Force
+New-Item -ItemType Directory -Path $DeployRes | Out-Null
+foreach ($name in $Shipped) {
+    Copy-Item -LiteralPath (Join-Path (Join-Path $Root 'Resources') $name) -Destination $DeployRes
+}
 
 # 4. Top up the bundled Qt DLLs/plugins (idempotent — safe to re-run)
 Write-Host 'Running windeployqt...' -ForegroundColor Cyan

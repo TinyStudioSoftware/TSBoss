@@ -40,7 +40,11 @@
 #include <QLineEdit>
 #include <QDesktopServices>
 #include <QUrl>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
+#include <QStandardPaths>
 #include <QTabWidget>
 #include <QTextBrowser>
 #include <cmath>
@@ -351,6 +355,20 @@ void MainWindow::buildSidebar()
         QString found;
         for (const QString &cand : { appDir + "/" + rel, appDir + "/../" + rel }) {
             if (QFileInfo::exists(cand)) { found = cand; break; }
+        }
+        // An AppImage runs from a private folder under /tmp that a sandboxed
+        // browser (Firefox on Ubuntu) cannot read and that is gone once TSBoss
+        // closes. Open a copy from Downloads, which every browser can reach.
+        if (!found.isEmpty() && qEnvironmentVariableIsSet("APPIMAGE")) {
+            QFile page(found);
+            const QDir downloads(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation));
+            const QString copy = downloads.filePath(QFileInfo(found).fileName());
+            if (downloads.mkpath(".") && page.open(QIODevice::ReadOnly)) {
+                const QByteArray html = page.readAll();
+                QSaveFile out(copy);
+                if (out.open(QIODevice::WriteOnly) && out.write(html) == html.size() && out.commit())
+                    found = copy;
+            }
         }
         if (found.isEmpty()) {
             QMessageBox::warning(this, "Educate",
