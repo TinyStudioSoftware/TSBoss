@@ -4,16 +4,21 @@
 #include "datasheetentrywidget.h"
 #include "driverdb.h"
 #include "quickentrywidget.h"
+#include "theme.h"
 #include "tswizard.h"
 #include <QApplication>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QGroupBox>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QRegularExpression>
+#include <QSettings>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -231,6 +236,55 @@ static void dualCoilTests()
     }
 }
 
+// WCAG contrast ratio: 1 = invisible, 4.5 = comfortable to read.
+static double contrast(const QColor &a, const QColor &b)
+{
+    auto lum = [](const QColor &c) {
+        auto lin = [](double v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF()) + 0.0722 * lin(c.blueF());
+    };
+    const double x = lum(a), y = lum(b);
+    return (std::max(x, y) + 0.05) / (std::min(x, y) + 0.05);
+}
+
+// The integrity check table can be read in both themes, also when the theme is
+// switched while the table is showing.
+static void integrityTableTests()
+{
+    QTemporaryDir dir;   // a theme switch is remembered; never in the real settings
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+    QCoreApplication::setOrganizationName("TSBossTests");
+    QCoreApplication::setApplicationName("entryfields_tests");
+
+    CoilForm c;
+    for (auto *s : c.w.findChildren<QDoubleSpinBox *>())
+        if (s->minimum() <= 1.0 && s->maximum() >= 1.0) s->setValue(1.0);
+    for (auto *b : c.w.findChildren<QPushButton *>())
+        if (b->text().contains("Integrity Check")) b->click();
+
+    auto table = [&c]() -> QString {
+        for (auto *box : c.w.findChildren<QGroupBox *>())
+            if (box->title() == "Integrity Check Results" && box->isVisible())
+                return box->findChild<QLabel *>()->text();
+        return {};
+    };
+    for (Theme::Mode mode : {Theme::Mode::Dark, Theme::Mode::Light, Theme::Mode::Dark}) {
+        Theme::instance().setMode(mode);
+        const QString where = mode == Theme::Mode::Dark ? "dark" : "light", html = table();
+        check(html.contains("Deviation"), "integrity check, " + where + ": the table is there");
+        const auto head = QRegularExpression("background:(#\\w{6});color:(#\\w{6})").match(html);
+        check(head.hasMatch() && contrast(QColor(head.captured(1)), QColor(head.captured(2))) >= 4.5,
+              "integrity check, " + where + ": the heading can be read");
+        double worst = 99;
+        auto it = QRegularExpression("style='color:(#\\w{6})").globalMatch(html);
+        while (it.hasNext())
+            worst = std::min(worst, contrast(QColor(it.next().captured(1)), Theme::instance().panelBg()));
+        check(worst >= 4.0 && worst < 99, QString("integrity check, %1: the results can be read (%2)")
+                                              .arg(where).arg(worst, 0, 'f', 1));
+    }
+}
+
 int main(int argc, char **argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -280,6 +334,7 @@ int main(int argc, char **argv)
         checkFields(c.w, "datasheet entry, dual coil");
     }
     dualCoilTests();
+    integrityTableTests();
 
     if (g_failures) std::printf("\n%d FAILURE(S)\n", g_failures);
     else            std::printf("\nAll entry field tests passed.\n");

@@ -759,7 +759,7 @@ void DatasheetEntryWidget::buildUi()
         auto *hb       = new QHBoxLayout;
         auto *btnCheck = new QPushButton("  Integrity Check  ");
         btnCheck->setStyleSheet(themed(
-            "QPushButton{background:%accentLt%;color:white;"
+            "QPushButton{background:%accent%;color:%onAccent%;"
             "border-radius:4px;padding:8px 24px;font-weight:bold;}"));
         auto *btnSave = new QPushButton("  Save to Database  ");
         btnSave->setStyleSheet(
@@ -803,6 +803,10 @@ void DatasheetEntryWidget::buildUi()
         bl->addWidget(m_integrityResult);
         m_integrityBox->setVisible(false);
         vbox->addWidget(m_integrityBox);
+        // The colours are part of the result text, so a theme switch writes it anew.
+        connect(&Theme::instance(), &Theme::themeChanged, this, [this] {
+            if (!m_integrityBox->isHidden()) onIntegrityCheck();
+        });
     }
 
     vbox->addStretch();
@@ -1439,15 +1443,19 @@ void DatasheetEntryWidget::onIntegrityCheck()
         { "Qes  (from Rₑ+fₛ+mms+BL)",  qes_ok && Qes>0,   Qes,         qes_c,        "",      4 },
     };
 
+    const Theme  &theme    = Theme::instance();
+    const QString okColor  = hex(theme.statusOk());
+    const QString badColor = hex(theme.statusError());
+
     QString html;
     html += "<table cellspacing='4' style='width:100%;'>";
-    html += "<tr style='background:#dfe6e9;'>"
-            "<th align='left'>Check</th>"
-            "<th align='right'>Entered</th>"
-            "<th align='right'>Computed</th>"
-            "<th align='right'>Deviation</th>"
-            "<th align='left'>  Status</th>"
-            "</tr>";
+    html += QString("<tr style='background:%1;color:%2;'>"
+                    "<th align='left'>Check</th>"
+                    "<th align='right'>Entered</th>"
+                    "<th align='right'>Computed</th>"
+                    "<th align='right'>Deviation</th>"
+                    "<th align='left'>  Status</th>"
+                    "</tr>").arg(hex(theme.border()), hex(theme.textPrimary()));
 
     int passed = 0, failed = 0, skipped = 0;
     for (const auto &ch : checks) {
@@ -1455,8 +1463,8 @@ void DatasheetEntryWidget::onIntegrityCheck()
             ++skipped;
             html += QString(
                 "<tr><td>%1</td>"
-                "<td colspan='4' align='center' style='color:#888;'>– insufficient data –</td>"
-                "</tr>").arg(ch.label);
+                "<td colspan='4' align='center' style='color:%2;'>– insufficient data –</td>"
+                "</tr>").arg(ch.label, hex(theme.textMuted()));
             continue;
         }
 
@@ -1464,7 +1472,7 @@ void DatasheetEntryWidget::onIntegrityCheck()
         const bool   ok  = pct <= TOL;
         ok ? ++passed : ++failed;
 
-        const QString color = ok ? "#27ae60" : "#c0392b";
+        const QString color = ok ? okColor : badColor;
         const QString mark  = ok ? "&#10003; PASS" : "&#10007; FAIL";
 
         html += QString(
@@ -1485,7 +1493,7 @@ void DatasheetEntryWidget::onIntegrityCheck()
     html += "</table>";
 
     // Summary line
-    const QString sumColor = (failed == 0) ? "#27ae60" : "#c0392b";
+    const QString sumColor = (failed == 0) ? okColor : badColor;
     html += QString("<p style='margin-top:8px;color:%1;font-weight:bold;'>")
             .arg(sumColor);
     if (failed == 0)
