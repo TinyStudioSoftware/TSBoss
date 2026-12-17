@@ -373,33 +373,76 @@ inline double lineImpedance(const BoxModel &m, double f, double /*power*/ = 0.0)
     return lineSolve(m, f).Zin;
 }
 
-// First resonance of the OPEN pipe (display readout — analogous to fb).
-// Straight & unstuffed: closed form with the end correction. Tapered or
-// stuffed lines shift the mode, so locate the duct-impedance peak instead.
-inline double lineQuarterWave(const BoxModel &m)
+// First peak of the duct's input impedance between fLo and fHi, and how far
+// it stands above the lowest impedance before it. f = 0 when there is none.
+struct LinePeak { double f = 0.0, rise = 0.0; };
+inline LinePeak lineFirstPeak(const BoxModel &m, double fLo, double fHi)
+{
+    auto za = [&](double f) { return std::abs(lineDuct(m, f).Za); };
+    constexpr int N = 200;
+    const double step = std::pow(fHi / fLo, 1.0 / N);
+    double floor = za(fLo), prev = floor, f = fLo * step, here = za(f);
+    for (int i = 1; i < N; ++i) {
+        const double next = za(f * step);
+        if (here > prev && here >= next) {
+            double lo = f / step, hi = f * step;           // peak is in between
+            for (int k = 0; k < 24; ++k) {
+                const double a = lo + (hi - lo) / 3.0, b = hi - (hi - lo) / 3.0;
+                if (za(a) < za(b)) lo = a; else hi = b;
+            }
+            const double fPeak = 0.5 * (lo + hi);
+            return { fPeak, za(fPeak) / floor };
+        }
+        floor = std::min(floor, here);
+        prev = here; here = next; f *= step;
+    }
+    return {};
+}
+
+// First resonance of the OPEN pipe without its stuffing. Straight: closed
+// form with the end correction. A taper moves the mode (a narrowing line
+// tunes lower, a widening one up to twice as high), so find the peak.
+inline double lineEmptyQuarterWave(const BoxModel &m)
 {
     const double L = m.lineLength_cm / 100.0;
     const double a = lineThroatDiameter_m(m) / 2.0;
+    if (L <= 0.0 || a <= 0.0) return 0.0;
+    const double straight = g_C / (4.0 * (L + 0.6133 * a));
+    if (std::fabs(lineMouthDiameter_m(m) / 2.0 - a) <= 5e-10) return straight;
+    BoxModel empty = m;
+    empty.lineStuffing_kgm3 = 0.0;
+    return lineFirstPeak(empty, 0.02 * straight, 2.5 * straight).f;
+}
+
+// First resonance of the OPEN pipe (display readout — analogous to fb).
+// Stuffing lowers it a little and flattens it; returns 0 once the fill has
+// absorbed it, i.e. the peak stands less than 3 dB above the impedance below
+// it. The frequency of what is left of the peak then runs down to zero and
+// says nothing about the line (see lineResonanceDamped).
+inline double lineQuarterWave(const BoxModel &m)
+{
+    const double L = m.lineLength_cm / 100.0;
     if (L <= 0.0) return 0.0;
 
     // Dual-driver: the symmetric pair sees a virtual rigid wall at L/2, so
     // the characteristic (per-driver unload) frequency is c / 2L.
     if (m.lineDualDriver) return g_C / (2.0 * L);
 
-    // Shape-aware: lineMouthDiameter_m() resolves round Ø or rect W×H and
-    // falls back to the throat when the mouth is unset (straight duct).
-    const bool tapered =
-        std::fabs(lineMouthDiameter_m(m) - lineThroatDiameter_m(m)) > 1e-9;
-    if (!tapered && m.lineStuffing_kgm3 <= 0.0 && m.lineDriverOffset_pct <= 0.0)
-        return g_C / (4.0 * (L + 0.6133 * a));
+    const double empty = lineEmptyQuarterWave(m);
+    if (m.lineStuffing_kgm3 <= 0.0 || empty <= 0.0) return empty;
 
-    double fPeak = 0.0, zPeak = 0.0;
-    for (int i = 0; i <= 400; ++i) {
-        const double f  = 10.0 * std::pow(30.0, i / 400.0);   // 10–300 Hz log
-        const double za = std::abs(lineDuct(m, f).Za);
-        if (za > zPeak) { zPeak = za; fPeak = f; }
-    }
-    return fPeak;
+    // Stuffing only lowers the mode. Searching no further than just above the
+    // empty line keeps the next mode (two to three times as high) out of it.
+    const LinePeak peak = lineFirstPeak(m, 0.02 * empty, 1.2 * empty);
+    return peak.rise >= std::sqrt(2.0) ? peak.f : 0.0;
+}
+
+// The open line has a quarter-wave resonance, but the stuffing absorbs it.
+inline bool lineResonanceDamped(const BoxModel &m)
+{
+    return hasLineData(m) && !m.lineClosedEnd && !m.lineDualDriver
+        && m.lineStuffing_kgm3 > 0.0
+        && lineEmptyQuarterWave(m) > 0.0 && lineQuarterWave(m) <= 0.0;
 }
 
 } // namespace pp

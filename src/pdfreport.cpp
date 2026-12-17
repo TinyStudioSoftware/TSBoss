@@ -244,8 +244,10 @@ QString typeAndTuning(const Entry &e)
             return QStringLiteral("Line %1 m<br>a driver at each end").arg(len);
         if (m.lineClosedEnd)
             return QStringLiteral("Closed line %1 m").arg(len);
-        return m.Fc > 0
-            ? QStringLiteral("Line %1 m<br>quarter-wave %2 Hz").arg(len, fmt(m.Fc, 0))
+        if (m.Fc > 0)
+            return QStringLiteral("Line %1 m<br>quarter-wave %2 Hz").arg(len, fmt(m.Fc, 0));
+        return pp::lineResonanceDamped(m)
+            ? QStringLiteral("Line %1 m<br>quarter-wave damped").arg(len)
             : QStringLiteral("Line %1 m").arg(len);
     }
     }
@@ -930,8 +932,14 @@ QString tablesSection(const QList<Entry> &es, const PdfReportOptions &o, QSize e
                 if (!isLine(m.encType) || !m.lineDualDriver) return naCell();
                 return m.lineDriver2Offset_pct > 0 ? trim(m.lineDriver2Offset_pct) : QStringLiteral("at the end");
             })},
-        {"Quarter-wave (Hz)", "First resonance of the open line &mdash; its tuning",
-            raw([](const BoxModel &m){ return (isLine(m.encType) && m.Fc > 0) ? fmt(m.Fc, 1) : naCell(); })},
+        {"Quarter-wave (Hz)", "First resonance of the open line &mdash; its tuning. "
+                              "Damped: absorbed by the stuffing",
+            raw([](const BoxModel &m) -> QString {
+                if (!isLine(m.encType)) return naCell();
+                if (m.Fc > 0) return fmt(m.Fc, 1);
+                return pp::lineResonanceDamped(m)
+                    ? QStringLiteral("damped<br>(%1 empty)").arg(fmt(pp::lineEmptyQuarterWave(m), 1)) : naCell();
+            })},
     };
     place(paramTable("Enclosure", enclosure, es));
 

@@ -70,6 +70,57 @@ int main() {
         check(fq > 45.0 && fq < 55.0, "quarter-wave readout in the expected range");
     }
 
+    // ── 3b. The readout under stuffing ──────────────────────────────────
+    // Regression: the highest impedance between 10 and 300 Hz was reported,
+    // which is not the first resonance. A heavily stuffed line read 10.0 Hz
+    // (the edge of the search), a widening line its second mode.
+    {
+        BoxModel m = makeLine();
+        m.lineLength_cm = 200.0; m.lineDiameter_mm = 160.0;
+        const double empty = lineQuarterWave(m);
+        check(std::fabs(empty - 42.0) < 0.1 && lineEmptyQuarterWave(m) == empty,
+              "2 m line reads 42.0 Hz when empty");
+        double last = empty;
+        bool falls = true, close = true, gone = false, staysGone = true;
+        for (double d = 0.5; d <= 30.0; d += 0.5) {
+            m.lineStuffing_kgm3 = d;
+            const double fq = lineQuarterWave(m);
+            if (fq <= 0.0) { gone = true; continue; }
+            if (gone) staysGone = false;
+            if (fq > last + 1e-3) falls = false;
+            if (fq < 0.75 * empty) close = false;
+            last = fq;
+        }
+        check(falls,     "stuffing only lowers the quarter-wave");
+        check(close,     "a quarter-wave that is shown is near the empty line's");
+        check(gone,      "heavy stuffing absorbs the resonance: no figure");
+        check(staysGone, "more stuffing does not bring it back");
+
+        m.lineStuffing_kgm3 = 4.0;
+        check(!lineResonanceDamped(m), "light stuffing leaves the resonance");
+        m.lineStuffing_kgm3 = 10.0;
+        check(lineResonanceDamped(m), "10 kg/m3 in a 2 m line is reported as damped");
+        check(lineEmptyQuarterWave(m) == empty, "the empty figure ignores the stuffing");
+        m.lineClosedEnd = 1;
+        check(!lineResonanceDamped(m), "a closed line has no quarter-wave to damp");
+
+        BoxModel wide = makeLine();
+        wide.lineLength_cm = 200.0; wide.lineDiameter_mm = 160.0; wide.lineMouthDiameter_mm = 320.0;
+        const double wideEmpty = lineQuarterWave(wide);
+        wide.lineStuffing_kgm3 = 2.0;
+        const double wideStuffed = lineQuarterWave(wide);
+        std::printf("      widening line: %.1f Hz empty, %.1f Hz with 2 kg/m3\n", wideEmpty, wideStuffed);
+        check(wideEmpty > empty && std::fabs(wideStuffed - wideEmpty) < 0.05 * wideEmpty,
+              "a widening line reads its first mode, not the second");
+
+        BoxModel lng = makeLine(), shrt = makeLine();
+        lng.lineLength_cm = 1000.0; shrt.lineLength_cm = 20.0;
+        lng.lineStuffing_kgm3 = shrt.lineStuffing_kgm3 = 0.5;
+        check(std::fabs(lineQuarterWave(lng)  / lineEmptyQuarterWave(lng)  - 1.0) < 0.05
+           && std::fabs(lineQuarterWave(shrt) / lineEmptyQuarterWave(shrt) - 1.0) < 0.05,
+              "lines tuned below 10 Hz and above 300 Hz are found too");
+    }
+
     // ── 4. Sanity across the band: finite, positive, no NaN ─────────────
     {
         BoxModel m = makeLine();

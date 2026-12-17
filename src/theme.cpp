@@ -334,6 +334,7 @@ QString Theme::globalStylesheet() const {
             selection-color: %TEXT_ON_ACCENT%;
         }
         QComboBox { font-family: %SANS%; font-size: 9pt; padding: 4px 4px 4px 8px; }
+        QTextBrowser { font-family: %SANS%; font-size: 10pt; }   /* for reading, not typing */
         QDoubleSpinBox::up-button, QDoubleSpinBox::down-button,
         QSpinBox::up-button,       QSpinBox::down-button {
             width: 0;

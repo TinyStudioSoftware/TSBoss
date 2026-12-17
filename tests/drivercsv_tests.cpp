@@ -88,6 +88,36 @@ int main() {
         }
     }
 
+    // ── voice coils ───────────────────────────────────────────────
+    {
+        DriverRecord one, series, parallel;
+        one.make = series.make = parallel.make = "JBL";
+        one.model = "single"; series.model = "series"; parallel.model = "parallel";
+        series.isDVC = parallel.isDVC = true;
+        parallel.dvcWiring = 1;
+        series.notes = "last column, \"quoted\"\nover two lines";
+        const ImportResult res = importCsv(exportCsv({one, series, parallel}));
+        check(res.ok && res.issues.isEmpty() && res.records.size() == 3,
+              "voice coil: three drivers come back");
+        if (res.records.size() == 3) {
+            check(!res.records[0].isDVC, "voice coil: single stays single");
+            check(res.records[1].isDVC && res.records[1].dvcWiring == 0,
+                  "voice coil: dual in series survives");
+            check(res.records[2].isDVC && res.records[2].dvcWiring == 1,
+                  "voice coil: dual in parallel survives");
+            check(res.records[1].notes == series.notes, "voice coil: the notes before it are intact");
+        }
+        const ImportResult old = importCsv("make,model,re,fs,qts\nJBL,old file,3.6,32,0.6\n");
+        check(old.records.size() == 1 && !old.records[0].isDVC && old.issues.isEmpty(),
+              "voice coil: a file without the column still imports");
+        const ImportResult odd = importCsv(
+            "make,model,re,fs,qts,voice_coil\nA,B,3.6,32,0.6, Dual Parallel \nA,C,3.6,32,0.6,triple\n");
+        check(odd.records.size() == 2 && odd.records[0].isDVC && odd.records[0].dvcWiring == 1,
+              "voice coil: capitals and spaces do not matter");
+        check(odd.issues.size() == 1 && odd.issues[0].column == "voice_coil"
+              && odd.issues[0].value == "triple", "voice coil: an unknown word is reported");
+    }
+
     // ── import: required column missing ───────────────────────────
     {
         const ImportResult res = importCsv("make,model,re,fs\nA,B,4,30\n");

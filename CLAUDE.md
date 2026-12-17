@@ -28,6 +28,7 @@ Build root:  `/home/wessel/projects/TSBoss/build`
 | `driverrecord.h` | **Central data struct** `DriverRecord` — all raw measurements + computed T/S params |
 | `driverdb.h/cpp` | SQLite persistence: `saveDriver`, `loadDrivers`, migration via `ALTER TABLE ADD COLUMN` |
 | `tscalculator.h/cpp` | Pure T/S math (static methods, `PI`, `C` constants used everywhere) |
+| `dualcoil.h` | Dual voice coil arithmetic: series ↔ parallel, which wiring BL and Qes fit, pure |
 | `datasheetentrywidget.h/cpp` | Full driver entry/edit form; computes Vd hint live |
 | `quickentrywidget.h/cpp` | Minimal fast-entry form |
 | `driverlistwidget.h/cpp` | Driver list with CSV import/export |

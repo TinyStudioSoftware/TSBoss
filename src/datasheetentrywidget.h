@@ -1,8 +1,12 @@
 #pragma once
 #include "driverrecord.h"
 #include "driverdb.h"
+#include "dualcoil.h"
+#include <QHash>
+#include <QPair>
 #include <QWidget>
 
+class QButtonGroup;
 class QDoubleSpinBox;
 class QLineEdit;
 class QDateEdit;
@@ -50,6 +54,24 @@ private slots:
 private:
     void buildUi();
     DriverRecord collectRecord() const;
+    QString saveProblem(const DriverRecord &r) const;   ///< empty when it can be saved
+
+    // Two voice coils (arithmetic in dualcoil.h). The resistance of one coil
+    // is what stays the same; Rₑ, BL and Lₑ are for the wiring chosen.
+    void onReEdited();
+    void onOneCoilEdited();
+    void onWiringChosen(int wiring);
+    void onCoilFix();
+    void rewire(dualcoil::Wiring from, dualcoil::Wiring to);
+    QStringList convertForceFactor(dualcoil::Wiring from, dualcoil::Wiring to);
+    void showOneCoil(double ohm);
+    void clearWiring();
+    void updateCoilNote(double impliedRe);
+    dualcoil::Fit coilFit(double impliedRe) const;
+    double  exactValue(const QDoubleSpinBox *s) const;
+    void    setCalculated(QDoubleSpinBox *s, double exact, quint64 originBit);
+    QString convertField(QDoubleSpinBox *s, const QString &name, double exact,
+                         quint64 originBit);
 
     DriverDatabase *m_db;
     int             m_editId = -1;
@@ -70,8 +92,18 @@ private:
     QRadioButton   *m_rbDVC        = nullptr;
     QRadioButton   *m_rbSeries     = nullptr;
     QRadioButton   *m_rbParallel   = nullptr;
+    QButtonGroup   *m_wiringGroup  = nullptr;
     QWidget        *m_dvcOptions   = nullptr;
-    QLabel         *m_perCoilReLbl = nullptr;
+    QDoubleSpinBox *m_oneCoil      = nullptr;
+    QLabel         *m_coilNote     = nullptr;   ///< which wiring the values fit
+    QPushButton    *m_btnCoilFix   = nullptr;   ///< puts right what the note found
+    QLabel         *m_coilChange   = nullptr;   ///< what the last conversion changed
+
+    int             m_wiring       = -1;        ///< dualcoil::Wiring, -1 = not chosen yet
+    double          m_oneCoilR     = 0.0;       ///< unrounded, so that switching never drifts
+    bool            m_oneCoilTyped = false;
+    bool            m_coilSync     = false;     ///< Rₑ ↔ one coil, guards the round trip
+    QHash<const QDoubleSpinBox *, QPair<double, double>> m_exact;   ///< shown → unrounded
 
     // ── Field origin tracking ─────────────────────────────────────
     quint64 m_fieldOrigins      = 0;

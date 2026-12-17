@@ -823,8 +823,10 @@ void PhysicalPage::updateVoltageHints()
     const double Rs    = field("rs").toDouble();
     const QString vu   = (field("voltageMode").toInt() == 1) ? "V pp" : "V rms";
 
-    // Keep suffix in sync with voltage mode
-    m_Zmin->setSuffix(" " + vu);
+    // Keep suffix in sync with voltage mode. Only when it changes: setSuffix()
+    // rewrites the text, which would cut a number that is still being typed.
+    const QString suffix = " " + vu;
+    if (m_Zmin->suffix() != suffix) m_Zmin->setSuffix(suffix);
 
     const double denom = Vmeas - VZmin;
     if (VZmin > 0 && denom > 0 && Vmeas > 0 && Rs > 0) {

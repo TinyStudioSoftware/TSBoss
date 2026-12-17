@@ -55,6 +55,7 @@ private slots:
     void onEditRequested(int id);
     void onDeleteRequested(int id);
     void showAbout();
+    void showWhatsNew();
     void onUseDriverRequested(int id);
     void showAdvancedSettings();
 
@@ -69,6 +70,7 @@ private:
     void restyleSidebar();
     void updateActiveNav();
     void applyStoredEnvironment();
+    void openAboutDialog(bool whatsNew);
 
     DriverDatabase       *m_db            = nullptr;
     QStackedWidget       *m_stack         = nullptr;
@@ -78,6 +80,7 @@ private:
     DatasheetEntryWidget *m_datasheetEntry= nullptr;
     EnclosureWidget      *m_enclosure     = nullptr;
     QLabel               *m_dbStatusLbl   = nullptr;
+    QPushButton          *m_versionBtn    = nullptr;
 
     // Sidebar collapse state
     QSplitter    *m_splitter         = nullptr;

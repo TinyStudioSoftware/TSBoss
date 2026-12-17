@@ -363,6 +363,21 @@ int main(int argc, char **argv)
         lockY->click();
     }
 
+    // ── A stuffed line has no tuning figure left to show ──────────────
+    {
+        selectType("Transmission");
+        auto *stuffing = need<QDoubleSpinBox>(w, "encLineStuffing");
+        stuffing->setValue(0.0);
+        const Shown empty = shown();
+        check(!empty.results.contains("damped"), "empty line: the quarter-wave is a number");
+        stuffing->setValue(20.0);
+        const Shown full = shown();
+        check(full.results.contains("damped"), "heavily stuffed line: the quarter-wave reads 'damped'");
+        check(!full.results.contains("10.0 "), "heavily stuffed line: not the edge of the search");
+        stuffing->setValue(0.0);
+        check(shown().results == empty.results, "taking the stuffing out brings the figure back");
+    }
+
     // ── Fields do not leak from one model to the next ─────────────────
     {
         select(0);

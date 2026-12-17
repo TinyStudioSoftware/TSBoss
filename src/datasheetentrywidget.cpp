@@ -2,6 +2,7 @@
 #include "theme.h"
 #include "tscalculator.h"
 #include "noscrollspinbox.h"
+#include "ui/uikit.h"
 #include <QScrollArea>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -225,6 +226,84 @@ void DatasheetEntryWidget::buildUi()
         vbox->addWidget(box);
     }
 
+    // ── Voice Coil Configuration ──────────────────────────────────
+    // Asked before Rₑ: for two coils a datasheet prints the resistance of one
+    // ("3.6 + 3.6 Ω"), and Rₑ follows from the wiring.
+    {
+        auto *box = new QGroupBox("Voice Coil Configuration");
+        auto *vl  = new QVBoxLayout(box);
+        vl->setSpacing(6);
+
+        m_rbSVC = new QRadioButton("SVC – Single Voice Coil");
+        m_rbDVC = new QRadioButton("DVC – Dual Voice Coil");
+        m_rbDVC->setObjectName("entryDVC");
+        m_rbSVC->setChecked(true);
+
+        auto *vcGroup = new QButtonGroup(this);
+        vcGroup->addButton(m_rbSVC, 0);
+        vcGroup->addButton(m_rbDVC, 1);
+
+        m_dvcOptions = new QWidget;
+        auto *dvcVl  = new QVBoxLayout(m_dvcOptions);
+        dvcVl->setContentsMargins(18, 2, 0, 0);
+        dvcVl->setSpacing(6);
+
+        m_oneCoil = mkSpin(0.0, 400.0, 3, 0.01, " Ω");
+        m_oneCoil->setObjectName("entryOneCoil");
+        auto *coilRow = new QHBoxLayout;
+        coilRow->setSpacing(8);
+        coilRow->addWidget(mkFormLabel("Resistance of one coil:"));
+        coilRow->addWidget(m_oneCoil);
+        coilRow->addWidget(ui::text("as printed: 3.6 for “3.6 + 3.6 Ω”", "hint"));
+        coilRow->addStretch();
+
+        m_rbSeries   = new QRadioButton;
+        m_rbParallel = new QRadioButton;
+        m_rbSeries->setObjectName("entrySeries");
+        m_rbParallel->setObjectName("entryParallel");
+        m_wiringGroup = new QButtonGroup(this);
+        m_wiringGroup->addButton(m_rbSeries,   int(dualcoil::Wiring::Series));
+        m_wiringGroup->addButton(m_rbParallel, int(dualcoil::Wiring::Parallel));
+        auto *wiringRow = new QHBoxLayout;
+        wiringRow->setSpacing(16);
+        wiringRow->addWidget(m_rbSeries);
+        wiringRow->addWidget(m_rbParallel);
+        wiringRow->addStretch();
+
+        m_coilNote = ui::hint();
+        m_coilNote->setObjectName("entryCoilNote");
+        m_btnCoilFix = new QPushButton;
+        m_btnCoilFix->setObjectName("entryCoilFix");
+        m_btnCoilFix->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        m_btnCoilFix->setVisible(false);
+        m_coilChange = ui::hint();
+        m_coilChange->setObjectName("entryCoilChange");
+        m_coilChange->setVisible(false);
+
+        dvcVl->addLayout(coilRow);
+        dvcVl->addLayout(wiringRow);
+        dvcVl->addWidget(m_coilNote);
+        dvcVl->addWidget(m_btnCoilFix);
+        dvcVl->addWidget(m_coilChange);
+        m_dvcOptions->setVisible(false);
+
+        connect(m_rbDVC, &QRadioButton::toggled, this, [this](bool on){
+            m_dvcOptions->setVisible(on);
+            updateHints();
+        });
+        connect(m_oneCoil, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                this, &DatasheetEntryWidget::onOneCoilEdited);
+        connect(m_wiringGroup, &QButtonGroup::idToggled, this, [this](int id, bool on){
+            if (on) onWiringChosen(id);
+        });
+        connect(m_btnCoilFix, &QPushButton::clicked, this, &DatasheetEntryWidget::onCoilFix);
+
+        vl->addWidget(m_rbSVC);
+        vl->addWidget(m_rbDVC);
+        vl->addWidget(m_dvcOptions);
+        vbox->addWidget(box);
+    }
+
     // ── Electrical ────────────────────────────────────────────────
     {
         auto *box  = new QGroupBox("Electrical Parameters");
@@ -234,6 +313,8 @@ void DatasheetEntryWidget::buildUi()
 
         m_Re    = mkSpin(0.0,  200.0, 3, 0.01, " Ω");
         m_Le_mH = mkSpin(0.00, 100.0, 3, 0.01, " mH");
+        m_Re->setObjectName("entryRe");
+        m_Le_mH->setObjectName("entryLe");
 
         auto *reRow = mkFieldRow(m_Re, m_btnRe, m_fmtRe, "= BL²·Qes / (2π·fₛ·mms)");
         connect(m_btnRe, &QPushButton::clicked, this, [this]() {
@@ -249,69 +330,20 @@ void DatasheetEntryWidget::buildUi()
         addRow(form, "Lₑ – voice-coil inductance:",  m_Le_mH);
 
         connect(m_Re,    QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                this, &DatasheetEntryWidget::onReEdited);      // before updateHints
+        connect(m_Re,    QOverload<double>::of(&QDoubleSpinBox::valueChanged),
                 this, &DatasheetEntryWidget::updateHints);
         connect(m_Le_mH, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
                 this, &DatasheetEntryWidget::updateHints);
         connect(m_Re, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](){
             if (!m_applyingHint) {
+                m_coilChange->setVisible(false);
                 m_fieldOrigins &= ~FieldOrigin::Re;
                 if (m_Re->value() > 0.0) m_userEnteredFields |= FieldOrigin::Re;
                 else                      m_userEnteredFields &= ~FieldOrigin::Re;
                 updateOriginColors();
             }
         });
-        vbox->addWidget(box);
-    }
-
-    // ── Voice Coil Configuration ──────────────────────────────────
-    {
-        auto *box = new QGroupBox("Voice Coil Configuration");
-        auto *vl  = new QVBoxLayout(box);
-        vl->setSpacing(6);
-
-        m_rbSVC = new QRadioButton("SVC – Single Voice Coil");
-        m_rbDVC = new QRadioButton("DVC – Dual Voice Coil");
-        m_rbSVC->setChecked(true);
-
-
-        auto *vcGroup = new QButtonGroup(this);
-        vcGroup->addButton(m_rbSVC, 0);
-        vcGroup->addButton(m_rbDVC, 1);
-
-        m_dvcOptions = new QWidget;
-        auto *dvcVl  = new QVBoxLayout(m_dvcOptions);
-        dvcVl->setContentsMargins(18, 0, 0, 0);
-        dvcVl->setSpacing(4);
-
-        auto *dvcRow = new QHBoxLayout;
-        dvcRow->setSpacing(8);
-        m_rbSeries   = new QRadioButton("Series   (Reff = 2·Rvc)");
-        m_rbParallel = new QRadioButton("Parallel  (Reff = Rvc/2)");
-        m_rbSeries->setChecked(true);
-        auto *wirGroup = new QButtonGroup(this);
-        wirGroup->addButton(m_rbSeries, 0);
-        wirGroup->addButton(m_rbParallel, 1);
-        dvcRow->addWidget(m_rbSeries);
-        dvcRow->addWidget(m_rbParallel);
-        dvcRow->addStretch();
-
-        m_perCoilReLbl = new QLabel("Per-coil Rvc: —");
-        m_perCoilReLbl->setStyleSheet(themed("color:%muted%; font-size:9pt; padding-left:4px;"));
-
-        dvcVl->addLayout(dvcRow);
-        dvcVl->addWidget(m_perCoilReLbl);
-        m_dvcOptions->setVisible(false);
-
-        connect(m_rbDVC, &QRadioButton::toggled, this, [this](bool on){
-            m_dvcOptions->setVisible(on);
-            updateHints();
-        });
-        connect(m_rbParallel, &QRadioButton::toggled,
-                this, &DatasheetEntryWidget::updateHints);
-
-        vl->addWidget(m_rbSVC);
-        vl->addWidget(m_rbDVC);
-        vl->addWidget(m_dvcOptions);
         vbox->addWidget(box);
     }
 
@@ -323,8 +355,10 @@ void DatasheetEntryWidget::buildUi()
         form->setSpacing(8);
 
         m_fs  = mkSpin(0.0,  2000.0, 2, 0.1, " Hz");
+        m_fs->setObjectName("entryFs");
         m_Qms = mkSpin(0.00, 100.0,  3, 0.01, "");
         m_Qes = mkSpin(0.00, 100.0,  3, 0.01, "");
+        m_Qes->setObjectName("entryQes");
         m_Qts = mkSpin(0.00, 100.0,  3, 0.01, "");
 
         auto *qtsRow = mkFieldRow(m_Qts, m_btnQts, m_fmtQts, "= Qms·Qes / (Qms+Qes)");
@@ -408,6 +442,7 @@ void DatasheetEntryWidget::buildUi()
         form->setSpacing(8);
 
         m_mms_g  = mkSpin(0.00, 2000.0, 3, 0.1,    " g");
+        m_mms_g->setObjectName("entryMms");
         m_Cms_mmN= mkSpin(0.00, 10000.0,3, 0.1,    " mm/N");
         m_Rms    = mkSpin(0.00, 100.0,  4, 0.0001, " kg/s");
 
@@ -482,6 +517,7 @@ void DatasheetEntryWidget::buildUi()
         form->setSpacing(8);
 
         m_BL = mkSpin(0.00, 500.0, 3, 0.01, " Tm");
+        m_BL->setObjectName("entryBL");
 
         auto *blRow = mkFieldRow2(m_BL, m_btnBL, m_fmtBL, "= √(2π·fs·mms·Re / Qes)",
                                   m_btnSplBL, m_fmtSplBL, "← from SPL+Re+mms+Sd");
@@ -509,6 +545,7 @@ void DatasheetEntryWidget::buildUi()
                 this, &DatasheetEntryWidget::updateHints);
         connect(m_BL, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](){
             if (!m_applyingHint) {
+                m_coilChange->setVisible(false);
                 m_fieldOrigins &= ~FieldOrigin::BL;
                 if (m_BL->value() > 0.0) m_userEnteredFields |= FieldOrigin::BL;
                 else                      m_userEnteredFields &= ~FieldOrigin::BL;
@@ -658,8 +695,10 @@ void DatasheetEntryWidget::buildUi()
         form->setSpacing(8);
 
         m_Znom = mkSpin(0.0, 1000.0, 1, 0.5,    " Ω");
+        m_Znom->setObjectName("entryZnom");
         m_fLe  = mkSpin(0.0, 100000.0, 1, 10.0, " Hz");
         m_KLe  = mkSpin(0.0, 100.0,  5, 0.0001, " H·s^(1-n)");
+        m_KLe->setObjectName("entryKLe");
 
         addRow(form, "Znom – nominal impedance:",        m_Znom);
         addRow(form, "fLe  – Le measurement frequency:", m_fLe);
@@ -720,7 +759,7 @@ void DatasheetEntryWidget::buildUi()
         auto *hb       = new QHBoxLayout;
         auto *btnCheck = new QPushButton("  Integrity Check  ");
         btnCheck->setStyleSheet(themed(
-            "QPushButton{background:%accentLt%;color:white;"
+            "QPushButton{background:%accent%;color:%onAccent%;"
             "border-radius:4px;padding:8px 24px;font-weight:bold;}"));
         auto *btnSave = new QPushButton("  Save to Database  ");
         btnSave->setStyleSheet(
@@ -764,6 +803,10 @@ void DatasheetEntryWidget::buildUi()
         bl->addWidget(m_integrityResult);
         m_integrityBox->setVisible(false);
         vbox->addWidget(m_integrityBox);
+        // The colours are part of the result text, so a theme switch writes it anew.
+        connect(&Theme::instance(), &Theme::themeChanged, this, [this] {
+            if (!m_integrityBox->isHidden()) onIntegrityCheck();
+        });
     }
 
     vbox->addStretch();
@@ -906,43 +949,28 @@ void DatasheetEntryWidget::updateHints()
         else { m_btnRms->setText("—"); m_btnRms->setEnabled(false); }
     }
 
-    // ── Re from BL, fs, mms, Qes ─────────────────────────────────
-    // Re and BL are stored/entered as "as-connected" values.
-    // The T/S formula gives Re_connected directly — no wiring factor needed.
-    // Per-coil Rvc is derived from Re_connected:
-    //   DVC Parallel: Re = Rvc/2  →  Rvc = 2·Re
-    //   DVC Series:   Re = 2·Rvc  →  Rvc = Re/2
-    if (BL_v > 0.0 && fs > 0.0 && mms > 0.0 && Qes > 0.0) {
-        const double re_c = (BL_v * BL_v * Qes) / (2.0 * PI * fs * mms);
-        if (m_rbDVC && m_rbDVC->isChecked()) {
-            const double rvc = (m_rbSeries && m_rbSeries->isChecked())
-                               ? re_c / 2.0    // series: Rvc = Re/2
-                               : re_c * 2.0;   // parallel: Rvc = 2·Re
-            if (m_perCoilReLbl)
-                m_perCoilReLbl->setText(QString("Per-coil Rvc: %1 Ω").arg(rvc, 0, 'f', 3));
-        } else {
-            if (m_perCoilReLbl) m_perCoilReLbl->setText("Per-coil Rvc: —");
-        }
+    // ── Re and BL from each other, with fs, mms and Qes ──────────
+    // Both are "as connected", so the formulas need no wiring factor. When BL
+    // and Qes turn out to belong to another wiring of the coils (or Rₑ to one
+    // coil), these two would "correct" the wrong value: the note under the
+    // wiring says what is the matter instead.
+    const double         re_c = dualcoil::impliedRe(fs, mms, Qes, BL_v);
+    const dualcoil::Fit  fit  = coilFit(re_c);
+    const bool wiringMixUp = fit == dualcoil::Fit::OtherWiring
+                          || fit == dualcoil::Fit::OneCoil;
+    if (re_c > 0.0 && !wiringMixUp) {
         updateSuggestBtn(m_btnRe, re_c, Re, 3, QString("%1 Ω").arg(re_c, 0, 'f', 3));
     } else {
         m_btnRe->setText("—"); m_btnRe->setEnabled(false);
-        if (m_perCoilReLbl) m_perCoilReLbl->setText("Per-coil Rvc: —");
     }
-
-    // ── Force factor button ───────────────────────────────────────
-    // BL_connected = √(2π·fs·mms·Re_connected / Qes) — no wiring factor.
-    if (Re > 0.0 && fs > 0.0 && mms > 0.0 && Qes > 0.0) {
-        const double bl2 = (2.0 * PI * fs * mms * Re) / Qes;
-        if (bl2 > 0.0) {
-            const double bl = std::sqrt(bl2);
-            updateSuggestBtn(m_btnBL, bl, m_BL->value(), 3,
-                             QString("%1 Tm").arg(bl, 0, 'f', 3));
-        } else {
-            m_btnBL->setText("—"); m_btnBL->setEnabled(false);
-        }
+    if (Re > 0.0 && fs > 0.0 && mms > 0.0 && Qes > 0.0 && !wiringMixUp) {
+        const double bl = std::sqrt((2.0 * PI * fs * mms * Re) / Qes);
+        updateSuggestBtn(m_btnBL, bl, m_BL->value(), 3,
+                         QString("%1 Tm").arg(bl, 0, 'f', 3));
     } else {
         m_btnBL->setText("—"); m_btnBL->setEnabled(false);
     }
+    updateCoilNote(re_c);
 
     // ── Geometry buttons ──────────────────────────────────────────
 
@@ -1055,6 +1083,240 @@ void DatasheetEntryWidget::updateHints()
     }
 }
 
+// ── Two voice coils ──────────────────────────────────────────────
+
+using dualcoil::Fit;
+using dualcoil::Wiring;
+
+static QString wiringName(Wiring w)
+{ return w == Wiring::Series ? QStringLiteral("series") : QStringLiteral("parallel"); }
+
+// With the field's own decimals, also while its text is still as typed.
+static QString shown(const QDoubleSpinBox *s)
+{ return s->textFromValue(s->value()) + s->suffix(); }
+
+static QString ohm(double v) { return QString("%1 Ω").arg(v, 0, 'f', 3); }
+
+// A converted value is shown rounded; converting it back starts from the
+// unrounded one, for as long as nobody typed over it.
+double DatasheetEntryWidget::exactValue(const QDoubleSpinBox *s) const
+{
+    const auto it = m_exact.constFind(s);
+    return it != m_exact.constEnd() && it->first == s->value() ? it->second : s->value();
+}
+
+void DatasheetEntryWidget::setCalculated(QDoubleSpinBox *s, double exact, quint64 originBit)
+{
+    const bool applying = m_applyingHint, sync = m_coilSync;
+    m_applyingHint = m_coilSync = true;
+    s->setValue(exact);
+    m_exact.insert(s, {s->value(), exact});
+    m_fieldOrigins      |= originBit;
+    m_userEnteredFields &= ~originBit;
+    m_applyingHint = applying;
+    m_coilSync     = sync;
+}
+
+// Returns "Rₑ 7.200 Ω → 1.800 Ω", or nothing for a field that was left empty.
+QString DatasheetEntryWidget::convertField(QDoubleSpinBox *s, const QString &name,
+                                           double exact, quint64 originBit)
+{
+    if (s->value() <= 0.0) return {};
+    const QString before = shown(s);
+    setCalculated(s, exact, originBit);
+    const QString after = shown(s);
+    return before == after ? QString() : QString("%1 %2 → %3").arg(name, before, after);
+}
+
+void DatasheetEntryWidget::showOneCoil(double ohms)
+{
+    m_oneCoilR = ohms;
+    const bool sync = m_coilSync;
+    m_coilSync = true;
+    m_oneCoil->setValue(ohms);
+    m_coilSync = sync;
+}
+
+// Rₑ typed, or taken from its suggestion: it is for the wiring chosen.
+void DatasheetEntryWidget::onReEdited()
+{
+    if (m_coilSync || m_wiring < 0) return;
+    m_oneCoilTyped = false;
+    showOneCoil(dualcoil::oneCoilRe(m_Re->value(), Wiring(m_wiring)));
+}
+
+void DatasheetEntryWidget::onOneCoilEdited()
+{
+    if (m_coilSync) return;
+    m_oneCoilR     = m_oneCoil->value();
+    m_oneCoilTyped = m_oneCoilR > 0.0;
+    m_coilChange->setVisible(false);
+    if (m_wiring >= 0)
+        setCalculated(m_Re, dualcoil::connectedRe(m_oneCoilR, Wiring(m_wiring)),
+                      FieldOrigin::Re);
+    updateOriginColors();
+    updateHints();
+}
+
+// The first choice says what the values typed so far are for. Every later one
+// rewires the coils, and the values go along.
+void DatasheetEntryWidget::onWiringChosen(int wiring)
+{
+    const int before = m_wiring;
+    if (wiring == before) return;
+    m_wiring = wiring;
+    if (before >= 0)
+        rewire(Wiring(before), Wiring(wiring));
+    else if (m_oneCoilR > 0.0)
+        setCalculated(m_Re, dualcoil::connectedRe(m_oneCoilR, Wiring(wiring)), FieldOrigin::Re);
+    else
+        showOneCoil(dualcoil::oneCoilRe(m_Re->value(), Wiring(wiring)));
+    updateOriginColors();
+    updateHints();
+}
+
+void DatasheetEntryWidget::rewire(Wiring from, Wiring to)
+{
+    const double re = m_oneCoilR > 0.0
+        ? dualcoil::connectedRe(m_oneCoilR, to) : 0.0;
+    // BL may have been for the new wiring all along: the datasheet's.
+    const double implied = dualcoil::impliedRe(m_fs->value(), m_mms_g->value() / 1000.0,
+                                               m_Qes->value(), exactValue(m_BL));
+    const bool blStays = dualcoil::judge(re, implied, to) == Fit::Matches;
+
+    QStringList done;
+    done << convertField(m_Re, "Rₑ", re, FieldOrigin::Re);
+    if (!blStays) done << convertForceFactor(from, to);
+    done << convertField(m_Znom, "Znom",
+                         exactValue(m_Znom) * dualcoil::impedanceFactor(from, to), 0);
+    done.removeAll(QString());
+
+    QString text;
+    if (!done.isEmpty())
+        text = QString("Converted to %1:  %2.").arg(wiringName(to), done.join(",  "));
+    if (blStays)
+        text += QString("  BL was already for %1 and stays.").arg(wiringName(to));
+    m_coilChange->setText(text.trimmed());
+    m_coilChange->setVisible(!text.isEmpty());
+}
+
+// BL, and the inductance that was printed beside it.
+QStringList DatasheetEntryWidget::convertForceFactor(Wiring from, Wiring to)
+{
+    const double z = dualcoil::impedanceFactor(from, to);
+    return { convertField(m_BL, "BL", exactValue(m_BL) * dualcoil::blFactor(from, to),
+                          FieldOrigin::BL),
+             convertField(m_Le_mH, "Lₑ",  exactValue(m_Le_mH) * z, 0),
+             convertField(m_KLe,   "KLe", exactValue(m_KLe)   * z, 0) };
+}
+
+void DatasheetEntryWidget::onCoilFix()
+{
+    if (m_wiring < 0) return;
+    const Wiring w = Wiring(m_wiring);
+    const Fit fit = coilFit(dualcoil::impliedRe(m_fs->value(), m_mms_g->value() / 1000.0,
+                                                m_Qes->value(), m_BL->value()));
+    QStringList done;
+    if (fit == Fit::OtherWiring) {
+        done = convertForceFactor(dualcoil::other(w), w);
+    } else if (fit == Fit::OneCoil) {
+        const double one = m_Re->value();
+        showOneCoil(one);
+        m_oneCoilTyped = true;
+        done << convertField(m_Re, "Rₑ", dualcoil::connectedRe(one, w), FieldOrigin::Re);
+    }
+    done.removeAll(QString());
+    m_coilChange->setText(QString("Converted to %1:  %2.").arg(wiringName(w), done.join(",  ")));
+    m_coilChange->setVisible(!done.isEmpty());
+    updateOriginColors();
+    updateHints();
+}
+
+Fit DatasheetEntryWidget::coilFit(double impliedRe) const
+{
+    if (!m_rbDVC->isChecked() || m_wiring < 0) return Fit::Unknown;
+    const Fit fit = dualcoil::judge(m_Re->value(), impliedRe, Wiring(m_wiring));
+    // Once one coil has been typed, Rₑ is not mistaken for it any more.
+    return fit == Fit::OneCoil && m_oneCoilTyped ? Fit::Neither : fit;
+}
+
+void DatasheetEntryWidget::updateCoilNote(double impliedRe)
+{
+    const double one = m_oneCoilR;
+    m_rbSeries->setText(one > 0.0
+        ? "Series – " + ohm(dualcoil::connectedRe(one, Wiring::Series)) : QString("Series"));
+    m_rbParallel->setText(one > 0.0
+        ? "Parallel – " + ohm(dualcoil::connectedRe(one, Wiring::Parallel)) : QString("Parallel"));
+
+    QString text, fix;
+    const char *role = "hint";
+    const double Re = m_Re->value();
+
+    if (m_wiring < 0) {
+        if (one <= 0.0) {
+            text = Re > 0.0
+                ? QString("Choose how the Rₑ of %1 below is wired, or type the "
+                          "resistance of one coil.").arg(ohm(Re))
+                : QString("Type the resistance of one coil, then choose the wiring.");
+        } else {
+            text = "Choose the wiring.";
+            for (Wiring w : {Wiring::Series, Wiring::Parallel})
+                if (dualcoil::judge(dualcoil::connectedRe(one, w), impliedRe, w) == Fit::Matches)
+                    text += QString(" BL and Qes are for the coils in %1.").arg(wiringName(w));
+        }
+    } else {
+        const Wiring w = Wiring(m_wiring);
+        switch (coilFit(impliedRe)) {
+        case Fit::Unknown:
+            text = "Type BL and Lₑ as the datasheet prints them. Once fₛ, Qes and mms are "
+                   "filled in too, TSBoss sees which wiring they are for.";
+            break;
+        case Fit::Matches:
+            role = "ok";
+            text = QString("BL and Qes fit the coils in %1. Switch the wiring and "
+                           "Rₑ, BL and Lₑ are converted.").arg(wiringName(w));
+            break;
+        case Fit::OtherWiring:
+            role = "warn";
+            text = QString("BL %1 is for the coils in %2, but %3 is chosen: BL and Qes "
+                           "belong to about %4, not %5.")
+                   .arg(shown(m_BL), wiringName(dualcoil::other(w)), wiringName(w),
+                        ohm(impliedRe), ohm(Re));
+            fix = QString(m_Le_mH->value() > 0.0 ? "Convert BL and Lₑ to %1"
+                                                 : "Convert BL to %1").arg(wiringName(w));
+            break;
+        case Fit::OneCoil:
+            role = "warn";
+            text = QString("BL and Qes belong to about %1, not %2. Is %2 the resistance "
+                           "of one coil?").arg(ohm(impliedRe), ohm(Re));
+            fix = QString("Yes, %1 is one coil").arg(ohm(Re));
+            break;
+        case Fit::Neither:
+            role = "warn";
+            text = QString("BL and Qes belong to about %1, which is neither wiring of two "
+                           "%2 coils. Check BL, Qes, fₛ and mms.").arg(ohm(impliedRe), ohm(one));
+            break;
+        }
+    }
+    ui::setRole(m_coilNote, role);
+    m_coilNote->setText(text);
+    m_btnCoilFix->setText(fix);
+    m_btnCoilFix->setVisible(!fix.isEmpty());
+}
+
+void DatasheetEntryWidget::clearWiring()
+{
+    m_wiring = -1;
+    m_oneCoilTyped = false;
+    showOneCoil(0.0);
+    m_exact.clear();
+    m_coilChange->setVisible(false);
+    m_wiringGroup->setExclusive(false);      // an exclusive group cannot be emptied
+    m_rbSeries->setChecked(false);
+    m_rbParallel->setChecked(false);
+    m_wiringGroup->setExclusive(true);
+}
+
 // ── Origin colour coding ──────────────────────────────────────────
 
 void DatasheetEntryWidget::updateOriginColors()
@@ -1080,6 +1342,9 @@ void DatasheetEntryWidget::updateOriginColors()
     applyTracked(m_Dd_mm,   FieldOrigin::Dd);
     applyTracked(m_Vas_L,   FieldOrigin::Vas);
     if (m_Spl) applyTracked(m_Spl, FieldOrigin::Spl);
+    m_oneCoil->setStyleSheet(m_oneCoil->value() <= 0.0 ? ""
+        : m_oneCoilTyped ? "QDoubleSpinBox { color:#2e7d32; }"
+                         : "QDoubleSpinBox { color:#1a7db5; }");
 
     // Non-tracked fields: can only be user-entered; green if non-zero
     auto applyPlain = [](QDoubleSpinBox *spin) {
@@ -1178,15 +1443,19 @@ void DatasheetEntryWidget::onIntegrityCheck()
         { "Qes  (from Rₑ+fₛ+mms+BL)",  qes_ok && Qes>0,   Qes,         qes_c,        "",      4 },
     };
 
+    const Theme  &theme    = Theme::instance();
+    const QString okColor  = hex(theme.statusOk());
+    const QString badColor = hex(theme.statusError());
+
     QString html;
     html += "<table cellspacing='4' style='width:100%;'>";
-    html += "<tr style='background:#dfe6e9;'>"
-            "<th align='left'>Check</th>"
-            "<th align='right'>Entered</th>"
-            "<th align='right'>Computed</th>"
-            "<th align='right'>Deviation</th>"
-            "<th align='left'>  Status</th>"
-            "</tr>";
+    html += QString("<tr style='background:%1;color:%2;'>"
+                    "<th align='left'>Check</th>"
+                    "<th align='right'>Entered</th>"
+                    "<th align='right'>Computed</th>"
+                    "<th align='right'>Deviation</th>"
+                    "<th align='left'>  Status</th>"
+                    "</tr>").arg(hex(theme.border()), hex(theme.textPrimary()));
 
     int passed = 0, failed = 0, skipped = 0;
     for (const auto &ch : checks) {
@@ -1194,8 +1463,8 @@ void DatasheetEntryWidget::onIntegrityCheck()
             ++skipped;
             html += QString(
                 "<tr><td>%1</td>"
-                "<td colspan='4' align='center' style='color:#888;'>– insufficient data –</td>"
-                "</tr>").arg(ch.label);
+                "<td colspan='4' align='center' style='color:%2;'>– insufficient data –</td>"
+                "</tr>").arg(ch.label, hex(theme.textMuted()));
             continue;
         }
 
@@ -1203,7 +1472,7 @@ void DatasheetEntryWidget::onIntegrityCheck()
         const bool   ok  = pct <= TOL;
         ok ? ++passed : ++failed;
 
-        const QString color = ok ? "#27ae60" : "#c0392b";
+        const QString color = ok ? okColor : badColor;
         const QString mark  = ok ? "&#10003; PASS" : "&#10007; FAIL";
 
         html += QString(
@@ -1224,7 +1493,7 @@ void DatasheetEntryWidget::onIntegrityCheck()
     html += "</table>";
 
     // Summary line
-    const QString sumColor = (failed == 0) ? "#27ae60" : "#c0392b";
+    const QString sumColor = (failed == 0) ? okColor : badColor;
     html += QString("<p style='margin-top:8px;color:%1;font-weight:bold;'>")
             .arg(sumColor);
     if (failed == 0)
@@ -1237,6 +1506,8 @@ void DatasheetEntryWidget::onIntegrityCheck()
                         "or transcription errors.")
                 .arg(failed).arg(passed).arg(skipped);
     html += "</p>";
+    if (m_rbDVC->isChecked() && m_btnCoilFix->isVisibleTo(m_dvcOptions))
+        html += "<p>Dual voice coil: " + m_coilNote->text().toHtmlEscaped() + "</p>";
 
     m_integrityResult->setText(html);
     m_integrityBox->setVisible(true);
@@ -1317,8 +1588,8 @@ DriverRecord DatasheetEntryWidget::collectRecord() const
     r.Spl = m_Spl ? m_Spl->value() : 0.0;
 
     // Voice coil type
-    r.isDVC     = m_rbDVC && m_rbDVC->isChecked();
-    r.dvcWiring = (m_rbParallel && m_rbParallel->isChecked()) ? 1 : 0;
+    r.isDVC     = m_rbDVC->isChecked();
+    r.dvcWiring = r.isDVC && m_wiring == int(Wiring::Parallel) ? 1 : 0;
 
     // Field origins
     r.fieldOrigins      = m_fieldOrigins;
@@ -1348,17 +1619,21 @@ DriverRecord DatasheetEntryWidget::collectRecord() const
     return r;
 }
 
+QString DatasheetEntryWidget::saveProblem(const DriverRecord &r) const
+{
+    if (r.make.isEmpty() || r.model.isEmpty()) return "Manufacturer and Model are required.";
+    if (r.fs <= 0.0)                           return "fₛ must be > 0.";
+    if (r.isDVC && m_wiring < 0)
+        return "Dual voice coil: choose series or parallel.";
+    return {};
+}
+
 void DatasheetEntryWidget::onSave()
 {
     DriverRecord r = collectRecord();
-    if (r.make.isEmpty() || r.model.isEmpty()) {
+    if (const QString problem = saveProblem(r); !problem.isEmpty()) {
         m_statusLbl->setStyleSheet(themed("color:%error%;"));
-        m_statusLbl->setText("Manufacturer and Model are required.");
-        return;
-    }
-    if (r.fs <= 0.0) {
-        m_statusLbl->setStyleSheet(themed("color:%error%;"));
-        m_statusLbl->setText("fₛ must be > 0.");
+        m_statusLbl->setText(problem);
         return;
     }
     if (!m_db->saveDriver(r)) {
@@ -1377,14 +1652,9 @@ void DatasheetEntryWidget::onSave()
 void DatasheetEntryWidget::onSaveAsNew()
 {
     DriverRecord r = collectRecord();
-    if (r.make.isEmpty() || r.model.isEmpty()) {
+    if (const QString problem = saveProblem(r); !problem.isEmpty()) {
         m_statusLbl->setStyleSheet(themed("color:%error%;"));
-        m_statusLbl->setText("Manufacturer and Model are required.");
-        return;
-    }
-    if (r.fs <= 0.0) {
-        m_statusLbl->setStyleSheet(themed("color:%error%;"));
-        m_statusLbl->setText("fₛ must be > 0.");
+        m_statusLbl->setText(problem);
         return;
     }
     r.id = -1;  // force insert
@@ -1431,8 +1701,8 @@ void DatasheetEntryWidget::clear()
     m_fieldOrigins      = 0;
     m_userEnteredFields = 0;
     updateOriginColors();
-    if (m_rbSVC) m_rbSVC->setChecked(true);
-    if (m_rbSeries) m_rbSeries->setChecked(true);
+    m_rbSVC->setChecked(true);
+    clearWiring();
 
     m_hintVd->setText("<i style='color:#999;'>Enter Sᵈ (or Dᵈ) and Xmax to compute Vd</i>");
 
@@ -1483,14 +1753,10 @@ void DatasheetEntryWidget::loadRecord(const DriverRecord &r)
     m_Hg->setValue(r.Hg);                  // mm
     m_Spl->setValue(r.Spl);               // dB
 
-    // Restore DVC state
-    if (m_rbSVC && m_rbDVC) {
-        if (r.isDVC) m_rbDVC->setChecked(true);
-        else         m_rbSVC->setChecked(true);
-    }
-    if (m_rbSeries && m_rbParallel) {
-        if (r.dvcWiring == 1) m_rbParallel->setChecked(true);
-        else                  m_rbSeries->setChecked(true);
+    // Two coils: the stored Rₑ, BL and Lₑ are for the stored wiring
+    if (r.isDVC) {
+        m_rbDVC->setChecked(true);
+        (r.dvcWiring == 1 ? m_rbParallel : m_rbSeries)->setChecked(true);
     }
 
     m_applyingHint = false;
