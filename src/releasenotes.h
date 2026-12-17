@@ -21,6 +21,21 @@ struct Release {
 inline const QVector<Release> &all()
 {
     static const QVector<Release> list = {
+        {"1.5.1", "17 December 2026", {
+            "Dual voice coils: type the resistance of one coil and choose the wiring. "
+            "TSBoss says which wiring a datasheet's BL is for, and switching between "
+            "series and parallel converts Rₑ, BL and Lₑ together.",
+            "CSV files keep the dual voice coil setting.",
+            "The version is shown in the sidebar; click it for this list.",
+            "Corrected: the Zmin voltage field dropped digits while typing, in Quick "
+            "Measurement and in the wizard. Check f₃ and Lₑ of drivers measured "
+            "with an earlier version.",
+            "Corrected: the Integrity Check table was hard to read in the dark theme.",
+            "Linux: runs on older systems too, from Ubuntu 22.04, and the Educate page "
+            "is included.",
+            "Corrected: the quarter-wave frequency of stuffed transmission lines. It "
+            "reads “damped” when the stuffing absorbs the resonance.",
+        }},
         {"1.5.0", "16 December 2026", {
             "New enclosure type: transmission line.",
             "Enclosure page rebuilt: the results and the drawing stay in view beside "

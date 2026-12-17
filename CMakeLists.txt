@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 # The only place the version number is set: the app, the Windows file details and
 # the installer all take it from here. Describe each release in src/releasenotes.h.
-project(TSBoss VERSION 1.5.0 LANGUAGES CXX)
+project(TSBoss VERSION 1.5.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
