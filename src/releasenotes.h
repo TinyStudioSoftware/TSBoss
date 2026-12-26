@@ -21,6 +21,19 @@ struct Release {
 inline const QVector<Release> &all()
 {
     static const QVector<Release> list = {
+        {"1.6.0", "27 December 2026", {
+            "Stuffing for sealed, ported and bandpass boxes: the box acts larger, its "
+            "resonance is damped and the port comes out shorter.",
+            "New suggested size, “Loudest at … Hz”: the sealed or ported box that plays "
+            "one frequency as loud as the driver can, in the space you have.",
+            "Corrected: cone travel and port air speed were shown about 30 % too low. "
+            "The power allowed before Xmax or port noise was twice too high. Check "
+            "designs that run close to a limit; saved models show different numbers.",
+            "Corrected: the Max SPL plot was off by several dB near the impedance peaks.",
+            "Corrected: the suggested tuning of ported boxes. It gave a boomy box for "
+            "drivers with a Qts above 0.4 and too little bass below that. Saved boxes "
+            "keep their old tuning until you use the suggestion again.",
+        }},
         {"1.5.1", "17 December 2026", {
             "Dual voice coils: type the resistance of one coil and choose the wiring. "
             "TSBoss says which wiring a datasheet's BL is for, and switching between "
