@@ -169,6 +169,25 @@ int main(int argc, char **argv)
                   "content: a heavily stuffed line is reported as damped, with the empty figure");
             check(!html.contains("quarter-wave&nbsp;damped"), "content: other lines keep their figure");
         }
+        {
+            // Stuffing: the line always says what it has; a box only when it has some.
+            check(html.contains("Stuffing (kg/m&sup3;)") && html.contains("Stuffing weight (g)"),
+                  "content: the line's stuffing and its weight");
+            check(!html.contains("Acts like (L)"), "content: no apparent size without a stuffed box");
+            BoxModel stuffed = makeSealed();
+            stuffed.stuffing_kgm3 = 16.0;
+            const QString h = PdfReport::reportHtml({ stuffed }, opts);
+            check(h.contains("Stuffing (kg/m&sup3;)") && h.contains("Acts like (L)")
+                  && h.contains(">192<") && h.contains(">14.5<"),
+                  "content: a stuffed 12 L box: 16 kg/m3, 192 g, acts like 14.5 L");
+            const QString none = PdfReport::reportHtml({ makeSealed(), makeVented() }, opts);
+            check(!none.contains("Stuffing"), "content: no stuffing rows when nothing is stuffed");
+            BoxModel bp = makeVented();
+            bp.encType = BoxModel::EncType::Bandpass4;
+            bp.volumeFront_L = 20.0; bp.fbFront = 60.0; bp.stuffing_kgm3 = 10.0;
+            check(PdfReport::reportHtml({ bp }, opts).contains("rear 10, front none"),
+                  "content: a bandpass box says which chamber is stuffed");
+        }
         check(html.contains("2 drivers, parallel"), "content: driver count and wiring shown");
 
         // Colour key is real colour: filled cells in the paper-safe hue.

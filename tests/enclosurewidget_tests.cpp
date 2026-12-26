@@ -48,7 +48,7 @@ static T *need(QWidget &w, const char *objectName)
 // The size suggestion with this key, if the enclosure type offers it.
 static QPushButton *suggestion(QWidget &w, const QString &id)
 {
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 3; ++i) {
         auto *b = w.findChild<QPushButton *>(QString("encSuggest%1").arg(i));
         if (b && !b->isHidden() && b->property("suggestion").toString() == id) return b;
     }
@@ -144,7 +144,7 @@ int main(int argc, char **argv)
     auto shown = [&] {
         pump();
         QStringList res;
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < 9; ++i) {
             auto *l = w.findChild<QLabel *>(QString("encResult%1").arg(i));
             if (l && !l->isHidden()) res << l->text();
         }
@@ -182,7 +182,9 @@ int main(int argc, char **argv)
     const Case cases[] = {
         { "bessel",      "Sealed", false, "/ 60 L /"    },
         { "butterworth", "Sealed", false, "/ 60 L /"    },
+        { "loudest",     "Sealed", false, "/ 60 L /"    },
         { "b4",          "Vented", true,  "/ 60 L /"    },
+        { "loudest",     "Vented", true,  "/ 60 L /"    },
         { "bp4",         "4th",    true,  "/ 60+60 L /" },
         { "bp6",         "6th",    true,  "/ 60+60 L /" },
     };
@@ -213,6 +215,25 @@ int main(int argc, char **argv)
         check(after.drawing == fresh.drawing, tag + "drawing equals a reload");
         check(after.length  == fresh.length,  tag + QString("port length equals a reload (%1)").arg(fresh.length));
         check(after.results == fresh.results, tag + QString("results equal a reload (%1)").arg(fresh.results));
+    }
+
+    // ── What the "loudest" one is asked for ──────────────────────────
+    {
+        auto *freq = need<QDoubleSpinBox>(w, "encLoudFreq");
+        auto *room = need<QDoubleSpinBox>(w, "encLoudVolume");
+        if (!freq || !room) return g_failures;
+        selectType("Vented");
+        freq->setValue(45.0); room->setValue(35.0); pump();
+        QPushButton *btn = suggestion(w, "loudest");
+        check(btn && vol->value() == kStart_L, "loudest: asking for another target leaves the box alone");
+        if (btn) btn->click();
+        check(vol->value() <= 35.0, QString("loudest: within the volume allowed (%1 L)").arg(vol->value()));
+        reselect();
+        check(freq->value() == 45.0 && room->value() == 35.0, "loudest: the target stays with the model");
+        paramTabs->setCurrentIndex(1); pump();
+        if (qEnvironmentVariableIsSet("TSBOSS_SHOT")) w.grab().save(qEnvironmentVariable("TSBOSS_SHOT"));
+        selectType("4th");
+        check(freq->parentWidget()->isHidden(), "loudest: not asked for with a bandpass box");
     }
 
     // ── The tuning is one value, shown on two tabs ───────────────────
@@ -376,6 +397,98 @@ int main(int argc, char **argv)
         check(!full.results.contains("10.0 "), "heavily stuffed line: not the edge of the search");
         stuffing->setValue(0.0);
         check(shown().results == empty.results, "taking the stuffing out brings the figure back");
+    }
+
+    // ── Stuffing in a box ─────────────────────────────────────────────
+    {
+        auto *stuff  = need<QDoubleSpinBox>(w, "encStuffing");
+        auto *stuffF = need<QDoubleSpinBox>(w, "encStuffingFront");
+        auto *lineSt = need<QDoubleSpinBox>(w, "encLineStuffing");
+        if (!stuff || !stuffF || !lineSt) return g_failures;
+        select(0);
+
+        // Which types have the field.
+        selectType("Sealed");
+        check(!stuff->isHidden() && stuffF->isHidden(), "sealed: one stuffing field");
+        selectType("Vented");
+        check(!stuff->isHidden() && stuffF->isHidden(), "vented: one stuffing field");
+        selectType("4th");
+        check(!stuff->isHidden() && !stuffF->isHidden(), "4th order: one per chamber");
+        selectType("6th");
+        check(!stuff->isHidden() && !stuffF->isHidden(), "6th order: one per chamber");
+        selectType("Infinite");
+        check(stuff->isHidden() && stuffF->isHidden(), "infinite baffle: no box to stuff");
+        selectType("Transmission");
+        check(stuff->isHidden() && stuffF->isHidden() && !lineSt->isHidden(),
+              "transmission line: the box fields are gone, it has its own");
+
+        // Sealed: every readout follows, and equals a reload.
+        selectType("Sealed");
+        const Shown empty = shown();
+        stuff->setValue(16.0);
+        const Shown full = shown();
+        check(full.results != empty.results && full.drawing != empty.drawing,
+              "sealed: results and drawing follow the stuffing");
+        check(full.results.contains("960") && full.results.contains(" | 72.5"),
+              QString("sealed: 60 L at 16 kg/m³ is 960 g and acts like 72.5 L (%1)").arg(full.results));
+        reselect();
+        const Shown fresh = shown();
+        check(full.results == fresh.results && full.drawing == fresh.drawing,
+              "sealed: stuffed box equals a reload");
+
+        // A suggested size is for the stuffed box: smaller than for the empty one.
+        QPushButton *bw = suggestion(w, "butterworth");
+        check(bw != nullptr, "sealed: Butterworth offered");
+        if (bw) {
+            bw->click();
+            const double stuffedL = vol->value();
+            const QString qtc = shown().results;
+            stuff->setValue(0.0);
+            check(!bw->property("applied").toBool(), "taking the wool out: the suggestion no longer fits");
+            bw->click();
+            const double emptyL = vol->value();
+            check(stuffedL < emptyL - 0.5,
+                  QString("suggestion for a stuffed box is smaller (%1 L against %2 L)")
+                      .arg(stuffedL, 0, 'f', 2).arg(emptyL, 0, 'f', 2));
+            check(qtc.contains("0.707") && shown().results.contains("0.707"),
+                  QString("both land on Qtc 0.707 (%1)").arg(qtc));
+        }
+
+        // Vented: the port gets shorter, and the plots follow.
+        selectType("Vented");
+        tab("SPL");
+        stuff->setValue(0.0);
+        const Shown ventedEmpty = shown();
+        const QImage splEmpty = spl->grab().toImage();
+        stuff->setValue(16.0);
+        const Shown ventedFull = shown();
+        check(ventedFull.length != ventedEmpty.length,
+              QString("vented: port length follows the stuffing (%1 -> %2)")
+                  .arg(ventedEmpty.length, ventedFull.length));
+        check(spl->grab().toImage() != splEmpty, "vented: the response is redrawn");
+        reselect();
+        check(shown().length == ventedFull.length && shown().results == ventedFull.results,
+              "vented: stuffed box equals a reload");
+
+        // Bandpass: front chamber first, as in the drawing.
+        selectType("4th");
+        stuff->setValue(0.0);
+        stuffF->setValue(10.0);
+        const Shown bp = shown();
+        check(bp.results.contains("600") && bp.results.contains(" + 60.0"),
+              QString("4th order: front stuffed only, 600 g, rear acts as built (%1)").arg(bp.results));
+        stuffF->setValue(0.0);
+        check(!shown().results.contains("600"), "4th order: no stuffing lines without stuffing");
+
+        // Not shared with another model.
+        selectType("Sealed");
+        stuff->setValue(12.0);
+        select(1);
+        check(stuff->value() == 0.0, "second model starts without stuffing");
+        select(0);
+        check(stuff->value() == 12.0, "first model keeps its stuffing");
+        stuff->setValue(0.0);
+        check(shown().results == empty.results, "taking the wool out brings the empty box back");
     }
 
     // ── Fields do not leak from one model to the next ─────────────────

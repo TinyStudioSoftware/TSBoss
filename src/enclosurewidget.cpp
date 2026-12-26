@@ -752,7 +752,8 @@ void EnclosureWidget::recalculate(int index)
             m.alpha = m.Fc = m.Qtc = m.f3 = m.eta = m.spl = 0;
             return;
         }
-        m.alpha = Vas_eff / Vb_m3;
+        // Against the volume the box acts like: stuffing makes it larger.
+        m.alpha = Vas_eff / (Vb_m3 * stuffing::apparentVolumeFactor(me.stuffing_kgm3));
         // Series wiring: Qes unchanged, η scales as N (not N²)
         m.eta   = (4.0*PI*PI) * (me.fs*me.fs*me.fs) * Vas_eff / (g_C*g_C*g_C * me.Qes);
         m.spl   = SPL_REF_DB + 10.0 * std::log10(std::max(m.eta, 1e-30));
@@ -787,9 +788,11 @@ void EnclosureWidget::recalculate(int index)
             m.f3    = lineF3(me);
         } else if (isSealed(me)) {
             // ── Sealed box ───────────────────────────────────────────
-            const double k = std::sqrt(m.alpha + 1.0);
-            m.Fc  = me.fs  * k;
-            m.Qtc = me.Qts * k;
+            // Stuffing lowers Fc (larger apparent box) and Qtc (its loss).
+            const pp::SealedSystem box = pp::sealedSystem(me);
+            m.alpha = box.alpha;
+            m.Fc    = box.Fc;
+            m.Qtc   = box.Qtc;
             const double a   = 1.0/(m.Qtc*m.Qtc) - 2.0;
             const double xsq = (a + std::sqrt(a*a + 4.0)) / 2.0;
             m.f3  = (xsq > 0) ? (m.Fc * std::sqrt(xsq)) : 0.0;

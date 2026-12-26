@@ -23,6 +23,10 @@ QJsonObject modelToJson(const BoxModel &m)
     obj["boxWidth_mm"]  = m.boxWidth_mm;
     obj["boxHeight_mm"] = m.boxHeight_mm;
     obj["boxDepth_mm"]  = m.boxDepth_mm;
+    obj["stuffing_kgm3"]      = m.stuffing_kgm3;
+    obj["stuffingFront_kgm3"] = m.stuffingFront_kgm3;
+    obj["loudFreq_Hz"]        = m.loudFreq_Hz;
+    obj["loudMaxVolume_L"]    = m.loudMaxVolume_L;
     {
         const char *s = "sealed";
         switch (m.encType) {
@@ -117,6 +121,12 @@ BoxModel modelFromJson(const QJsonObject &obj)
     m.boxWidth_mm  = std::max(0.0, obj["boxWidth_mm"].toDouble(0.0));
     m.boxHeight_mm = std::max(0.0, obj["boxHeight_mm"].toDouble(0.0));
     m.boxDepth_mm  = std::max(0.0, obj["boxDepth_mm"].toDouble(0.0));
+    // Stuffing of the box chambers; absent in older files = empty.
+    m.stuffing_kgm3      = std::max(0.0, obj["stuffing_kgm3"].toDouble(0.0));
+    m.stuffingFront_kgm3 = std::max(0.0, obj["stuffingFront_kgm3"].toDouble(0.0));
+    // Target of the "loudest" suggestion; absent in older files = the defaults.
+    m.loudFreq_Hz     = std::clamp(obj["loudFreq_Hz"].toDouble(30.0), 5.0, 200.0);
+    m.loudMaxVolume_L = std::clamp(obj["loudMaxVolume_L"].toDouble(50.0), 1.0, 10000.0);
     if (obj.contains("encType")) {
         const QString s = obj["encType"].toString("sealed");
         if      (s == "vented")    m.encType = BoxModel::EncType::Vented;

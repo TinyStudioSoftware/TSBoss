@@ -124,7 +124,7 @@ inline BP4FlatResult bp4MaxFlat(const BoxModel &tmpl)
     if (!(fs > 0.0) || !(Vas > 0.0) || !(Qts > 0.0) || Qts >= Qbc) return r;
 
     const double alphaR = (Qbc / Qts) * (Qbc / Qts) - 1.0;   // > 0 since Qts < Qbc
-    const double Vr = Vas / alphaR;
+    const double Vacts = Vas / alphaR;                       // what each chamber must act like
     const double Fc = fs * (Qbc / Qts);                      // = fs*sqrt(alphaR+1)
 
     // Symmetric chambers (Vf = Vr). Equal compliance gives a controlled, roughly
@@ -133,7 +133,9 @@ inline BP4FlatResult bp4MaxFlat(const BoxModel &tmpl)
     // ripple over the volumes alone runs away to a very wide, barely-loaded front
     // (which is no longer a bandpass), whereas with Vf fixed the only freedom is
     // the front tuning, which simply centres/flattens the passband.
-    const double Vf = Vr;
+    // A stuffed chamber acts larger than it is, so it is built that much smaller.
+    const double Vr = Vacts / stuffing::apparentVolumeFactor(tmpl.stuffing_kgm3);
+    const double Vf = Vacts / stuffing::apparentVolumeFactor(tmpl.stuffingFront_kgm3);
 
     BoxModel w = tmpl;
     w.encType = BoxModel::EncType::Bandpass4;
@@ -170,8 +172,9 @@ inline BP6FlatResult bp6MaxFlat(const BoxModel &tmpl)
     if (!(fs > 0.0) || !(Vas > 0.0) || !(Qts > 0.0) || Qts >= Qbc) return r;
 
     const double alphaR = (Qbc / Qts) * (Qbc / Qts) - 1.0;
-    const double Vr = Vas / alphaR;
-    const double Vf = Vr;                                    // symmetric chambers
+    // Symmetric chambers in what they act like; a stuffed one is built smaller.
+    const double Vr = Vas / alphaR / stuffing::apparentVolumeFactor(tmpl.stuffing_kgm3);
+    const double Vf = Vas / alphaR / stuffing::apparentVolumeFactor(tmpl.stuffingFront_kgm3);
     const double Fc = fs * (Qbc / Qts);
 
     BoxModel w = tmpl;

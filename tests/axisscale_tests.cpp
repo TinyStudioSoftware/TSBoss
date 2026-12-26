@@ -89,7 +89,8 @@ int main()
     BoxModel m = driver();
     {
         const auto s = alignments::suggest(m);
-        check(s.size() == 2 && s[0].id == "butterworth" && s[1].id == "bessel", "sealed: two suggestions");
+        check(s.size() == 3 && s[0].id == "butterworth" && s[1].id == "bessel" && s[2].id == "loudest",
+              "sealed: two alignments and the loudest box");
         check(near(s[0].volumeL, 5.16, 0.01) && near(s[1].volumeL, 9.24, 0.01),
               "sealed: 5.16 L (Butterworth) and 9.24 L (Bessel)");
         BoxModel b = m;
@@ -110,7 +111,8 @@ int main()
     {
         BoxModel loose = m; loose.Qts = 0.82;
         for (const auto &s : alignments::suggest(loose))
-            check(!s.ok && s.why.contains("0.82"), "Qts too high: says so instead of suggesting");
+            if (s.id != "loudest")          // not an alignment: no Qts to reach
+                check(!s.ok && s.why.contains("0.82"), "Qts too high: says so instead of suggesting");
         BoxModel none;
         check(!alignments::suggest(none)[0].ok, "no driver: nothing suggested");
         BoxModel same = loose;
@@ -120,7 +122,8 @@ int main()
     for (ET t : {ET::Vented, ET::Bandpass4, ET::Bandpass6}) {
         BoxModel v = m; v.encType = t;
         const auto s = alignments::suggest(v);
-        check(s.size() == 1 && s[0].ok && s[0].volumeL > 0.0, "ported type: one suggestion");
+        check(s.size() == (t == ET::Vented ? 2 : 1) && s[0].ok && s[0].volumeL > 0.0,
+              "ported type: one alignment, and the loudest box when vented");
         check((t == ET::Bandpass4) == (s[0].fb == 0.0) && (t == ET::Vented) == (s[0].fbFront == 0.0),
               "ported type: sets the tunings this box has");
     }

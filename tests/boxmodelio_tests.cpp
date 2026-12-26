@@ -22,6 +22,8 @@ static BoxModel makeFullModel()
     m.encType = BoxModel::EncType::Bandpass6;
     m.volumeL = 55.0; m.fb = 31.0; m.QL = 8.5;
     m.boxWidth_mm = 420.0; m.boxHeight_mm = 610.5; m.boxDepth_mm = 388.0;
+    m.stuffing_kgm3 = 14.5; m.stuffingFront_kgm3 = 3.5;
+    m.loudFreq_Hz = 27.0; m.loudMaxVolume_L = 85.0;
     m.volumeFront_L = 28.0; m.fbFront = 72.0; m.QLFront = 6.0;
     m.portFrontShape = 1; m.portFrontWidth_mm = 120.0; m.portFrontHeight_mm = 40.0;
     m.portFrontWalls = 2; m.numPortsFront = 2;
@@ -60,6 +62,23 @@ int main()
                                                             "roundtrip: rear chamber");
         check(b.boxWidth_mm == 420.0 && b.boxHeight_mm == 610.5 && b.boxDepth_mm == 388.0,
                                                             "roundtrip: entered inside dimensions");
+        check(b.loudFreq_Hz == 27.0 && b.loudMaxVolume_L == 85.0,
+                                                            "roundtrip: target of the loudest suggestion");
+        check(b.stuffing_kgm3 == 14.5 && b.stuffingFront_kgm3 == 3.5,
+                                                            "roundtrip: stuffing of both chambers");
+        {
+            // Files written before boxes could be stuffed, and nonsense in one.
+            const BoxModel old = modelFromJson(QJsonObject{{"name", "Pre-stuffing"}});
+            check(old.loudFreq_Hz == BoxModel().loudFreq_Hz
+                  && old.loudMaxVolume_L == BoxModel().loudMaxVolume_L,
+                                                            "older file: default target of the loudest suggestion");
+            check(old.stuffing_kgm3 == 0.0 && old.stuffingFront_kgm3 == 0.0,
+                                                            "older file: an empty box");
+            const BoxModel neg = modelFromJson(QJsonObject{{"stuffing_kgm3", -4.0},
+                                                           {"stuffingFront_kgm3", -1.0}});
+            check(neg.stuffing_kgm3 == 0.0 && neg.stuffingFront_kgm3 == 0.0,
+                                                            "negative stuffing reads as none");
+        }
         check(b.volumeFront_L == a.volumeFront_L && b.fbFront == a.fbFront
               && b.QLFront == a.QLFront,                    "roundtrip: front chamber");
         check(b.portShape == a.portShape && b.portWidth_mm == a.portWidth_mm

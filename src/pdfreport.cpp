@@ -910,10 +910,39 @@ QString tablesSection(const QList<Entry> &es, const PdfReportOptions &o, QSize e
             raw([](const BoxModel &m){ return isLine(m.encType) ? fmt(pp::lineArea_m2(m) * 1e4, 0) : naCell(); })},
         {"Wall area (m&sup2;)", "Inside surface of the duct (lining to cut)",
             raw([](const BoxModel &m){ return isLine(m.encType) ? fmt(pp::lineWallArea_m2(m), 2) : naCell(); })},
-        {"Stuffing (kg/m&sup3;)", "Damping fill; smooths the ripples above the quarter-wave",
+        // ── Stuffing, every type (a box shows it only when it has some) ──
+        {"Stuffing (kg/m&sup3;)", "Damping wool: makes a box act larger and damps it; smooths a line's ripples",
             raw([](const BoxModel &m) -> QString {
-                if (!isLine(m.encType)) return naCell();
-                return m.lineStuffing_kgm3 > 0 ? trim(m.lineStuffing_kgm3) : QStringLiteral("none");
+                auto amount = [](double d) { return d > 0 ? trim(d) : QStringLiteral("none"); };
+                if (isLine(m.encType)) return amount(m.lineStuffing_kgm3);
+                if (isBandpass(m.encType) && (m.stuffing_kgm3 > 0 || m.stuffingFront_kgm3 > 0))
+                    return QStringLiteral("rear %1, front %2")
+                        .arg(amount(m.stuffing_kgm3), amount(m.stuffingFront_kgm3));
+                const bool box = m.encType == BoxModel::EncType::Sealed
+                              || m.encType == BoxModel::EncType::Vented;
+                return box && m.stuffing_kgm3 > 0 ? trim(m.stuffing_kgm3) : naCell();
+            })},
+        {"Stuffing weight (g)", "Wool to buy: its density times the air volume it fills",
+            raw([](const BoxModel &m) -> QString {
+                double g = 0.0;
+                if (isLine(m.encType))
+                    g = stuffing::mass_g(pp::lineVolume_m3(m) * 1e3, m.lineStuffing_kgm3);
+                else if (m.encType != BoxModel::EncType::IB)
+                    g = stuffing::mass_g(m.volumeL, m.stuffing_kgm3)
+                      + (isBandpass(m.encType)
+                             ? stuffing::mass_g(m.volumeFront_L, m.stuffingFront_kgm3) : 0.0);
+                return g > 0 ? fmt(g, 0) : naCell();
+            })},
+        {"Acts like (L)", "Size a stuffed box behaves like (estimate)",
+            raw([](const BoxModel &m) -> QString {
+                if (isBandpass(m.encType) && (m.stuffing_kgm3 > 0 || m.stuffingFront_kgm3 > 0))
+                    return QStringLiteral("rear %1, front %2")
+                        .arg(fmt(pp::apparentVolume_L(m.volumeL, m.stuffing_kgm3), 1),
+                             fmt(pp::apparentVolume_L(m.volumeFront_L, m.stuffingFront_kgm3), 1));
+                const bool box = m.encType == BoxModel::EncType::Sealed
+                              || m.encType == BoxModel::EncType::Vented;
+                return box && m.stuffing_kgm3 > 0
+                    ? fmt(pp::apparentVolume_L(m.volumeL, m.stuffing_kgm3), 1) : naCell();
             })},
         {"Far end", "Open, closed, or closed by a second driver",
             raw([](const BoxModel &m) -> QString {

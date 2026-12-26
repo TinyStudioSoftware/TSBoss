@@ -679,6 +679,17 @@ QWidget *EnclosureWidget::buildEnclosureTab()
     m_inQLFront = mkSpin(0.5, 50.0, 1, 0.5, "", 7.0);
     g->row(QStringLiteral("Losses ") + sym("Q", "L"), {m_inQL, m_inQLFront},
            "Air leaks and absorption. 7 suits most boxes; lower is leakier.");
+    m_stuffing      = mkSpin(0.0, 30.0, 1, 1.0, "kg/m³", 0.0);
+    m_stuffingFront = mkSpin(0.0, 30.0, 1, 1.0, "kg/m³", 0.0);
+    for (auto *s : {m_stuffing, m_stuffingFront}) s->setSpecialValueText("none");
+    m_stuffing->setObjectName("encStuffing");
+    m_stuffingFront->setObjectName("encStuffingFront");
+    g->row("Stuffing", {m_stuffing, m_stuffingFront},
+           "Polyester wool spread evenly through the box, in kg/m³: the same\n"
+           "number as grams per litre. The box then acts a little larger and its\n"
+           "resonance is damped. 8 is light, 16 a normal fill, over 20 heavy.\n"
+           "In a ported chamber it also takes a little off the port's output:\n"
+           "line that one lightly, and keep the wool clear of the port.");
 
     m_boxDimsRow = new QWidget;
     {
@@ -738,10 +749,22 @@ QWidget *EnclosureWidget::buildEnclosureTab()
             v->addWidget(b);
             connect(b, &QPushButton::clicked, this, [this, i] { applySuggestion(i); });
         }
-        auto *note = ui::hint("Sizes the box for this driver. Use one as a starting "
-                              "point and change it from there.");
-        note->setFixedWidth(ui::kSpan2W + 16);
-        v->addWidget(note);
+        auto *target = new ui::FormGrid(2);
+        m_loudFreq   = mkSpin(5.0, 200.0, 1, 1.0, "Hz", 30.0);
+        m_loudVolume = mkSpin(1.0, 10000.0, 0, 5.0, "L", 50.0);
+        m_loudVolume->setPrefix("max ");
+        m_loudFreq->setObjectName("encLoudFreq");
+        m_loudVolume->setObjectName("encLoudVolume");
+        target->row("Loudest at", {m_loudFreq, m_loudVolume},
+                    "The frequency to play as loud as possible, and the largest box\n"
+                    "you have room for (net volume). The driver is taken to its Xmax,\n"
+                    "its rated power or the air speed the port allows, whichever\n"
+                    "comes first. The port is the one set on the Port tab.");
+        m_loudRow = target;
+        v->addWidget(target);
+        m_suggestNote = ui::hint();
+        m_suggestNote->setFixedWidth(ui::kSpan2W + 16);
+        v->addWidget(m_suggestNote);
     }
     m_suggestGroup = ui::group("Size it for…", {buttons});
 
@@ -776,6 +799,8 @@ QWidget *EnclosureWidget::buildEnclosureTab()
     m_lineGroup = ui::group("Driver and filling", {l});
 
     for (auto *s : {m_volume, m_volumeFront, m_inFb, m_inFbFront, m_inQL, m_inQLFront,
+                    m_stuffing, m_stuffingFront,
+                    m_loudFreq, m_loudVolume,
                     m_boxW, m_boxH, m_boxD, m_lineLength, m_lineDiameter, m_lineW, m_lineH,
                     m_lineMouth, m_lineMouthW, m_lineMouthH, m_lineStuffing,
                     m_lineOffset, m_lineOffset2})
@@ -996,6 +1021,10 @@ void EnclosureWidget::onParamChanged()
     m.volumeL = m_volume->value();   m.volumeFront_L = m_volumeFront->value();
     m.fb      = m_inFb->value();     m.fbFront       = m_inFbFront->value();
     m.QL      = m_inQL->value();     m.QLFront       = m_inQLFront->value();
+    m.stuffing_kgm3      = m_stuffing->value();
+    m.stuffingFront_kgm3 = m_stuffingFront->value();
+    m.loudFreq_Hz        = m_loudFreq->value();
+    m.loudMaxVolume_L    = m_loudVolume->value();
     m.boxWidth_mm  = m_boxW->value();
     m.boxHeight_mm = m_boxH->value();
     m.boxDepth_mm  = m_boxD->value();
@@ -1102,6 +1131,8 @@ void EnclosureWidget::loadModelIntoFields(int index)
     put(m_volume, m.volumeL);      put(m_volumeFront, m.volumeFront_L);
     put(m_inFb, m.fb);             put(m_inFbFront, m.fbFront);
     put(m_inQL, m.QL);             put(m_inQLFront, m.QLFront);
+    put(m_stuffing, m.stuffing_kgm3);   put(m_stuffingFront, m.stuffingFront_kgm3);
+    put(m_loudFreq, m.loudFreq_Hz);     put(m_loudVolume, m.loudMaxVolume_L);
     put(m_boxW, m.boxWidth_mm);    put(m_boxH, m.boxHeight_mm);   put(m_boxD, m.boxDepth_mm);
     put(m_lineLength, m.lineLength_cm / 100.0);
     put(m_lineShape, m.lineShape == 1 ? 1 : 0);
@@ -1178,11 +1209,13 @@ void EnclosureWidget::showFieldsFor(const BoxModel &m)
     m_boxGrid->setSwapped(bp);
     m_colMain->setText(bp6 ? "Rear (ported)" : "Rear (sealed)");
     m_colFront->setText("Front (ported)");
-    m_boxGrid->setFieldsVisible({m_colMain, m_colFront, m_volumeFront, m_inFbFront, m_inQLFront}, bp);
-    m_boxGrid->setFieldsVisible({m_volume, m_boxDimsRow}, box);
+    m_boxGrid->setFieldsVisible({m_colMain, m_colFront, m_volumeFront, m_inFbFront, m_inQLFront,
+                                 m_stuffingFront}, bp);
+    m_boxGrid->setFieldsVisible({m_volume, m_stuffing, m_boxDimsRow}, box);
     m_boxGrid->setFieldsVisible({m_inFb, m_inQL}, isVented(m) || bp6);
     m_boxNote->setVisible(ib);
     m_suggestGroup->setVisible(box);
+    m_loudRow->setVisible(isSealed(m) || isVented(m));
     m_lineGroup->setVisible(tl);
     refreshLineRows(m);
 
@@ -1302,6 +1335,33 @@ void EnclosureWidget::updateResults()
                          "Acoustic power out for electrical power in"};
         const Line alpha{"Compliance ratio α", num(m->alpha, 2), "",
                          "Vas divided by the box volume: how much the box stiffens the driver"};
+        // What the stuffing comes to: the size the box acts like, the wool to buy.
+        const QString actsTip = "Stuffing makes the air springier, so the box behaves like one\n"
+                                "this size. An estimate: the wool and its packing change it.";
+        const QString woolTip = "Polyester wool to spread evenly through the box:\n"
+                                "its density times the volume.";
+        QList<Line> stuffed;
+        if (isBandpass(*m) && (m->stuffing_kgm3 > 0.0 || m->stuffingFront_kgm3 > 0.0)) {
+            const double front = stuffing::mass_g(m->volumeFront_L, m->stuffingFront_kgm3);
+            const double rear  = stuffing::mass_g(m->volumeL,       m->stuffing_kgm3);
+            stuffed = {
+                {"Acts like", QString("%1 + %2")
+                     .arg(pp::apparentVolume_L(m->volumeFront_L, m->stuffingFront_kgm3), 0, 'f', 1)
+                     .arg(pp::apparentVolume_L(m->volumeL,       m->stuffing_kgm3),      0, 'f', 1),
+                 "L", actsTip + "\nFront chamber, then rear."},
+                {"Stuffing weight", num(front + rear, 0), "g",
+                 woolTip + QString("\n%1 g in the front chamber, %2 g in the rear.")
+                               .arg(front, 0, 'f', 0).arg(rear, 0, 'f', 0)} };
+        } else if (isTL(*m) && m->lineStuffing_kgm3 > 0.0) {
+            stuffed = { {"Stuffing weight",
+                         num(stuffing::mass_g(lineVolume_m3(*m) * 1e3, m->lineStuffing_kgm3), 0), "g",
+                         "Polyester wool to spread evenly along the line:\n"
+                         "its density times the air volume of the line."} };
+        } else if ((isSealed(*m) || isVented(*m)) && m->stuffing_kgm3 > 0.0) {
+            stuffed = {
+                {"Acts like", num(pp::apparentVolume_L(m->volumeL, m->stuffing_kgm3), 1), "L", actsTip},
+                {"Stuffing weight", num(stuffing::mass_g(m->volumeL, m->stuffing_kgm3), 0), "g", woolTip} };
+        }
         if (isBandpass(*m)) {
             const bool ok = m->f3Low > 0.0 && m->f3High > 0.0;
             lines = {
@@ -1337,6 +1397,7 @@ void EnclosureWidget::updateResults()
                 spl, eta };
             if (!isIB(*m)) lines.append(alpha);
         }
+        lines.append(stuffed);
     }
     for (int r = 0; r < int(m_results.size()); ++r) {
         const ResultRow &row = m_results[r];
@@ -1368,9 +1429,18 @@ void EnclosureWidget::updateSuggestions()
     // Only the driver side decides a suggestion, and the 6th-order search is
     // too slow to repeat on every keystroke in an unrelated field.
     auto inputs = [](const BoxModel &b) {
-        return std::make_tuple(int(b.encType), b.fs, b.Vas_L, b.Qts, b.Qes, b.Qms, b.Re, b.mms_g,
+        // The port and the limits only matter to the "loudest" search.
+        const bool v = isVented(b), loud = v || isSealed(b);
+        return std::tuple_cat(std::make_tuple(int(b.encType), b.fs, b.Vas_L, b.Qts, b.Qes, b.Qms, b.Re, b.mms_g,
                                b.BL, b.Sd_cm2, b.addedMass_g, b.numDrivers, int(b.wiringMode),
-                               int(b.mounting), b.QL, b.QLFront);
+                               int(b.mounting), b.QL, b.QLFront, b.stuffing_kgm3,
+                               b.stuffingFront_kgm3),
+                              std::make_tuple(loud ? b.loudFreq_Hz : 0.0, loud ? b.loudMaxVolume_L : 0.0,
+                                              loud ? b.xmax_mm : 0.0, loud ? b.pe_W : 0.0,
+                                              v ? b.portShape : 0, v ? b.portWidth_mm : 0.0,
+                                              v ? b.portHeight_mm : 0.0, v ? b.numPorts : 0,
+                                              v ? b.portWalls : 0, v ? b.portFlare : 0,
+                                              v ? b.portInsertDepth_mm : 0.0));
     };
     if (!m) { m_suggestions.clear(); m_suggestValid = false; }
     else if (!m_suggestValid || inputs(*m) != inputs(m_suggestFor)) {
@@ -1393,11 +1463,20 @@ void EnclosureWidget::updateSuggestions()
         } else if (s.ok) {
             result = QString("%1 L").arg(s.volumeL, 0, 'f', 1);
             if (s.fb > 0.0) name = QString("Butterworth (B4), port %1 Hz").arg(s.fb, 0, 'f', 1);
+            if (!s.detail.isEmpty()) name = s.detail;
         }
-        b->show(s.goal, result, name, alignments::matches(s, *m), s.ok);
+        const bool loud = s.id == QLatin1String("loudest");
+        b->show(loud ? QString("Loudest at %1 Hz").arg(m->loudFreq_Hz) : s.goal, result, name, alignments::matches(s, *m), s.ok);
         b->setProperty("suggestion", s.id);
         b->setToolTip(s.ok ? s.name : s.why);
     }
+    QString note = "Sizes the box for this driver. Use one as a starting point and change it from there.";
+    if (m && isVented(*m) && m->hpfOrder == 0)
+        note += " Playing it loud? Add a subsonic filter (Driver tab): "
+                "below its tuning the cone runs free.";
+    m_suggestNote->setText(note);
+    // Wrapped text deep in nested layouts gets one line too few by itself.
+    m_suggestNote->setMinimumHeight(m_suggestNote->heightForWidth(m_suggestNote->maximumWidth()));
 }
 
 void EnclosureWidget::applySuggestion(int i)

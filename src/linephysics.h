@@ -104,12 +104,21 @@ inline bool hasLineData(const BoxModel &m)
         && m.lineLength_cm > 0 && bore;
 }
 
-// Flow resistivity [N·s/m⁴] from stuffing density [kg/m³] — engineering fit
-// for polyester fill (σ ≈ 25·d^1.4: ~10 kg/m³ → ≈630, 24 kg/m³ → ≈2100).
+// Air volume of the duct [m³]: what its stuffing has to fill. A straight
+// line is S·L; a taper is the cone frustum between the two equal-area bores.
+inline double lineVolume_m3(const BoxModel &m)
+{
+    const double L  = m.lineLength_cm / 100.0;
+    const double d0 = lineThroatDiameter_m(m), d1 = lineMouthDiameter_m(m);
+    if (L <= 0.0 || d0 <= 0.0 || d1 <= 0.0) return 0.0;
+    return PI / 12.0 * L * (d0 * d0 + d0 * d1 + d1 * d1);
+}
+
+// Flow resistivity [N·s/m⁴] from stuffing density [kg/m³]: the same wool,
+// and the same fit, as in a box chamber (stuffing.h).
 inline double lineFlowResistivity(double density_kgm3)
 {
-    if (density_kgm3 <= 0.0) return 0.0;
-    return 25.0 * std::pow(density_kgm3, 1.4);
+    return stuffing::flowResistivity(density_kgm3);
 }
 
 // Kirchhoff wide-tube viscothermal wall attenuation [Np/m].

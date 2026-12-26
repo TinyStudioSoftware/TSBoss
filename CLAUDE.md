@@ -37,8 +37,10 @@ Build root:  `/home/wessel/projects/TSBoss/build`
 | `enclosurewidget_ui.cpp` | Same class: builds the page, moves values between fields and model |
 | `ui/uikit.h` | Shared form pieces: measurements, text roles, `FormGrid`, `SuggestionButton` |
 | `alignments.h` | Suggested box sizes (Butterworth, Bessel, B4, flat bandpass), pure |
+| `loudestbox.h` | Search for the box that plays one frequency loudest within Xmax, port speed and Pe, pure |
 | `plots/axisscale.h` | Arithmetic of the draggable plot scales, pure |
 | `portgeometry.h` / `enclosuregeometry.h` | Port length; box shape and fit findings for the drawing, pure |
+| `stuffing.h` | Damping wool in a chamber: apparent volume, loss, weight to buy, pure |
 | `tswizard.h/cpp` | Step-by-step measurement wizard |
 | `mainwindow.h/cpp` | Top-level QMainWindow with QStackedWidget navigation |
 
@@ -60,6 +62,8 @@ fs, Vas_L, Qts, Qes
 Qms, Re, mms_g, BL, Sd_cm2
 // Enclosure
 volumeL, isVented, fb, QL
+// Stuffing [kg/m³], 0 = empty: box (bandpass rear), bandpass front, line
+stuffing_kgm3, stuffingFront_kgm3, lineStuffing_kgm3
 // Port geometry (length calculation only, not acoustic sim)
 portShape (0=round, 1=rect), portWidth_mm, portHeight_mm, portSharedWall
 // Computed results
@@ -74,6 +78,9 @@ alpha, Fc, Qtc, f3, eta, spl
   - Cone/port shown as separate dashed/dotted curves on SPL plot
   - `portedF3()` binary-searches for −3 dB point
   - Group delay via numerical phase derivative of Ua
+- **Stuffing** (`stuffing.h`): every box chamber is read through `pp::chamberOf(volume, density)`,
+  which gives its compliance (larger apparent volume) and a series loss. Sealed: `pp::sealedSystem`.
+  A stuffed chamber keeps the tuning that is entered, so its port comes out shorter.
 - **Port length formula**: `Lp = Map·Ap/ρ − Δl`
   - Standard end correction: `Δl = 0.732·De` (one flanged + one unflanged)
   - Shared wall: `Δl = 0.8216·De` (both flanged)

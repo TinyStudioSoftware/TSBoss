@@ -1,6 +1,8 @@
 #pragma once
 #include "boxmodel.h"
+#include "stuffing.h"
 #include "tscalculator.h"
+#include <algorithm>
 #include <complex>
 #include <cmath>
 
@@ -12,6 +14,83 @@ inline constexpr double RHO = 1.2;            // kg/m³ air density
 
 inline double g_C = TSCalculator::C;          // speed of sound [m/s], adjustable
 inline void   setSpeedOfSound(double c) { g_C = c; }
+
+/// Power is an average, so every circuit solved for a power yields RMS; what
+/// swings as a sine peaks √2 higher. Xmax, Xlim and the port speed limits are
+/// peak figures, so cone travel and port speed are reported as peaks.
+inline constexpr double kPeakOfRms = 1.4142135623730951;
+
+// ─────────────────────────────────────────────────────────────────
+//  One air chamber of a box, as the circuits see it
+// ─────────────────────────────────────────────────────────────────
+
+// The springiness of its air and, when it is stuffed, the loss in series with
+// it (stuffing.h). Every box model reads its chambers through here, so an
+// empty chamber is exactly the plain Cab = Vb/(ρc²) with no resistance.
+struct Chamber {
+    double Cab = 0.0;   ///< acoustic compliance [m³/Pa], stuffing included
+    double Rab = 0.0;   ///< absorption resistance [Pa·s/m³]; 0 when empty
+};
+
+inline Chamber chamberOf(double volume_L, double stuffing_kgm3)
+{
+    const double Vb = volume_L * 1e-3;
+    return { Vb * stuffing::apparentVolumeFactor(stuffing_kgm3) / (RHO * g_C * g_C),
+             stuffing::chamberResistance(Vb, stuffing_kgm3) };
+}
+
+inline Cpx chamberZ(const Chamber &c, double omega)
+{ return Cpx(c.Rab, -1.0 / (omega * c.Cab)); }
+
+/// Absorption Q of the chamber at f: its compliance against its loss.
+/// 0 stands for "none" (an empty chamber has no such loss).
+inline double chamberAbsorptionQ(const Chamber &c, double f)
+{
+    return c.Rab > 0.0 && c.Cab > 0.0 && f > 0.0 ? 1.0 / (2.0 * PI * f * c.Cab * c.Rab) : 0.0;
+}
+
+/// The volume a chamber acts like [L]: what was built, times what its
+/// stuffing adds. Alignments and port lengths go by this one.
+inline double apparentVolume_L(double volume_L, double stuffing_kgm3)
+{ return volume_L * stuffing::apparentVolumeFactor(stuffing_kgm3); }
+
+// ─────────────────────────────────────────────────────────────────
+//  Sealed box
+// ─────────────────────────────────────────────────────────────────
+
+/// What the stuffing of a sealed box adds to 1/Q of the driver in it, given
+/// the box's compliance ratio α and resonance Fc. The loss sits in series with
+/// the box air, so it acts on the box's share α/(α+1) of the total stiffness:
+///     Δ(1/Q) = α/(α+1) · 1/Qa(Fc)
+/// 0 for an empty box and for every other enclosure type.
+inline double sealedStuffingLoss(const BoxModel &m, double alpha, double Fc)
+{
+    if (m.encType != BoxModel::EncType::Sealed || alpha <= 0.0 || Fc <= 0.0) return 0.0;
+    const Chamber c = chamberOf(m.volumeL, m.stuffing_kgm3);
+    if (c.Rab <= 0.0) return 0.0;
+    return alpha / (alpha + 1.0) * (2.0 * PI * Fc * c.Cab * c.Rab);
+}
+
+/// A sealed box as the driver in it behaves. `me` is the driver the
+/// simulations see (added mass and mounting baked in). All zero when the
+/// driver or the box is incomplete.
+///     α = N·Vas / (Vb as it acts)     Fc = fs·√(α+1)
+///     1/Qtc = 1/(Qts·√(α+1)) + what the stuffing adds
+struct SealedSystem { double alpha = 0.0, Fc = 0.0, Qtc = 0.0; };
+inline SealedSystem sealedSystem(const BoxModel &me)
+{
+    SealedSystem s;
+    const double Vas = me.Vas_L * 1e-3 * double(std::max(1, me.numDrivers));   // N drivers share the box
+    const double Vb  = me.volumeL * 1e-3 * stuffing::apparentVolumeFactor(me.stuffing_kgm3);
+    if (me.fs <= 0.0 || me.Qts <= 0.0 || Vas <= 0.0 || Vb <= 0.0) return s;
+    s.alpha = Vas / Vb;
+    const double k = std::sqrt(s.alpha + 1.0);
+    s.Fc  = me.fs  * k;
+    s.Qtc = me.Qts * k;
+    const double loss = sealedStuffingLoss(me, s.alpha, s.Fc);
+    if (loss > 0.0) s.Qtc = 1.0 / (1.0 / s.Qtc + loss);
+    return s;
+}
 
 // ─────────────────────────────────────────────────────────────────
 //  Ported-box numerical simulation helpers
@@ -154,14 +233,15 @@ inline double chuffLimit(int portFlare)
 
 // Velocity-aware complex port impedance. u = port particle velocity [m/s].
 //   Zport(u) = (Rp_visc + Rp_turb(u)) + jω·Map(u)
-inline Cpx portZ(const BoxModel &m, double f, double u)
+// `box` is the chamber the port tunes (pp::chamberOf). fb is the tuning of the
+// box as built, so the port's air mass follows the compliance the stuffing
+// leaves it with. The solvers work the chamber out once and hand it in; it
+// does not change with frequency or drive level.
+inline Cpx portZ(const BoxModel &m, double f, double u, const Chamber &box)
 {
     const double omega  = 2.0 * PI * f;
     const double omegab = 2.0 * PI * m.fb;
-    const double Vb     = m.volumeL * 1e-3;
-    // Note: Cab is derived here and again in portCore (both from volumeL); kept
-    // independent so portZ stays a self-contained impedance model.
-    const double Cab    = Vb / (RHO * g_C * g_C);
+    const double Cab    = box.Cab;
     const double Map0   = 1.0 / (omegab * omegab * Cab);
     const double Rp_visc = omegab * Map0 / m.QL;
 
@@ -172,23 +252,23 @@ inline Cpx portZ(const BoxModel &m, double f, double u)
     const double Map     = Map0 * (1.0 - m.mapVelCoeff * std::abs(u));
     return Cpx(Rp_visc + Rp_turb, omega * Map);
 }
+inline Cpx portZ(const BoxModel &m, double f, double u)
+{ return portZ(m, f, u, chamberOf(m.volumeL, m.stuffing_kgm3)); }
 
 struct PortCoreResult { Cpx cone, port; double Zin; };
 
 // Solve the driver/box/port circuit for a 1 V drive given a fixed port impedance.
-inline PortCoreResult portCore(const BoxModel &m, double f, const Cpx &Zport)
+inline PortCoreResult portCore(const BoxModel &m, double f, const Cpx &Zport, const Chamber &box)
 {
     const auto   ds   = driverScaling(m);
     const double omega = 2.0 * PI * f;
     const double mms   = ds.mms, Sd = ds.Sd, BL = ds.BL, Re_eff = ds.Re_eff;
-    const double Vb    = m.volumeL * 1e-3;
     const double Cms   = 1.0 / (4.0*PI*PI * m.fs*m.fs * mms);
     const double Rms   = 2.0*PI * m.fs * mms / m.Qms;
-    const double Cab   = Vb / (RHO * g_C * g_C);
 
     const Cpx Ze(Re_eff, 0.0);
     const Cpx Zm(Rms, omega*mms - 1.0/(omega*Cms));
-    const Cpx Zcab(0.0, -1.0/(omega*Cab));
+    const Cpx Zcab = chamberZ(box, omega);
     const Cpx Za    = Zcab * Zport / (Zcab + Zport);
     const Cpx denom = Ze*Zm + Cpx(BL*BL) + Ze*(Sd*Sd*Za);
     // Degenerate solve: no motion. Zin falls back to Re (unloaded voice-coil impedance).
@@ -199,10 +279,14 @@ inline PortCoreResult portCore(const BoxModel &m, double f, const Cpx &Zport)
     const double Zin = ds.zScale * std::abs(Ze + Cpx(BL*BL) / Zmot);   // per amp
     return { Sd * v, Up, Zin };
 }
+inline PortCoreResult portCore(const BoxModel &m, double f, const Cpx &Zport)
+{ return portCore(m, f, Zport, chamberOf(m.volumeL, m.stuffing_kgm3)); }
 
 // Decomposed acoustic output: cone = Sd·v,  port = Up
 struct PortedAmps { Cpx cone, port; };
 
+/// Per 1 V RMS; `u` is the port air speed at the power solved for, RMS (the
+/// loss model works in RMS). portAirVelocity() gives the peak.
 struct PortedSolution { Cpx cone, port; double Zin; double u; };
 
 // Fixed-point solve: port loss depends on velocity u, and u depends on the
@@ -216,10 +300,11 @@ inline PortedSolution portedSolve(const BoxModel &m, double f, double power)
     const int    N  = std::max(1, m.numPorts);
     const double Ap = std::max(portArea_m2(m), 1e-9);
     constexpr double alpha = 0.5;   // under-relaxation: damps the u-update for stability
+    const Chamber box = chamberOf(m.volumeL, m.stuffing_kgm3);
     double u = 0.0;
     PortCoreResult c{};             // populated on the first loop iteration (cold start u=0)
     for (int i = 0; i < 24; ++i) {
-        c = portCore(m, f, portZ(m, f, u));
+        c = portCore(m, f, portZ(m, f, u, box), box);
         const double V = driveVoltage(m, power, c.Zin);
         const double target = std::abs(c.port) * V / (N * Ap);
         const double u_new  = u + alpha * (target - u);   // relaxed step toward fixed point
@@ -227,7 +312,7 @@ inline PortedSolution portedSolve(const BoxModel &m, double f, double power)
         u = u_new;
     }
     // Recompute c with the final converged u so cone/port/Zin are self-consistent.
-    c = portCore(m, f, portZ(m, f, u));
+    c = portCore(m, f, portZ(m, f, u, box), box);
     return { c.cone, c.port, c.Zin, u };
 }
 
@@ -274,7 +359,7 @@ inline double portedImpedance(const BoxModel &m, double f, double power)
 
 // Peak port air velocity [m/s] at given input power [W]
 inline double portAirVelocity(const BoxModel &m, double f, double power)
-{ return portedSolve(m, f, power).u; }
+{ return kPeakOfRms * portedSolve(m, f, power).u; }
 
 inline bool hasPortVelocityData(const BoxModel &m)
 {

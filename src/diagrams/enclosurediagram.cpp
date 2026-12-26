@@ -312,6 +312,19 @@ void drawBox(DiagramPainter &d, const Layout &L, const EnclosureDrawOptions &opt
     // Text under the drawing.
     QStringList facts = portFacts;
     facts << L.facts;                                   // remarks about an entered size
+    // Stuffing: how much wool that is, and the size the chamber then acts like.
+    // Kept short: one line under the drawing.
+    auto stuffingFact = [](const QString &where, double litres, double density) {
+        return QStringLiteral("%1 at %2 kg/m³: %3 g of wool, acts like %4 L.")
+            .arg(where, QString::number(density, 'g', 3))
+            .arg(stuffing::mass_g(litres, density), 0, 'f', 0)
+            .arg(pp::apparentVolume_L(litres, density), 0, 'f', 1);
+    };
+    if (bandpass && L.frontStuffing_kgm3 > 0.0)
+        facts << stuffingFact(QStringLiteral("Front stuffed"), L.frontVolume_L, L.frontStuffing_kgm3);
+    if (L.stuffing_kgm3 > 0.0)
+        facts << stuffingFact(bandpass ? QStringLiteral("Rear stuffed") : QStringLiteral("Stuffed"),
+                              L.volume_L, L.stuffing_kgm3);
     const bool full    = opt.detail == Detail::Full;
     const bool details = opt.detail != Detail::Thumbnail;
     const double notesW = a.width();
@@ -378,6 +391,26 @@ void drawBox(DiagramPainter &d, const Layout &L, const EnclosureDrawOptions &opt
         wall(d, v, xDiv0, xDiv1, kT, kT + H,
              hasDriver ? Holes{ { yDrv - cut, yDrv + cut } } : Holes{});
 
+    // Stuffing: dots through the air of the chamber, but not in a port's bore.
+    auto stuffedAir = [&](double x0, double x1) {
+        QPainterPath air = v.rect(x0, kT, x1, kT + H);
+        auto clear = [&](const PortView *pv, const Slot &sl, double wallX, int inward) {
+            if (!pv || L.portBeside || pv->inside_m <= 0.0) return;
+            const double xEnd = wallX + inward * pv->inside_m;
+            if (std::min(wallX, xEnd) >= x1 || std::max(wallX, xEnd) <= x0) return;
+            air = air.subtracted(v.rect(std::min(wallX, xEnd), sl.top, std::max(wallX, xEnd), sl.bottom));
+        };
+        clear(frontPort, slF, kT, +1);
+        clear(rearPort,  slR, xBack0, -1);
+        d.dots(air);
+    };
+    if (bandpass) {
+        if (L.frontStuffing_kgm3 > 0.0) stuffedAir(kT, xDiv0);
+        if (L.stuffing_kgm3 > 0.0)      stuffedAir(xDiv1, xBack0);
+    } else if (L.stuffing_kgm3 > 0.0) {
+        stuffedAir(kT, xBack0);
+    }
+
     // Ports, then the driver on top.
     if (frontPort)
         portTube(d, v, *frontPort, 0.0, kT, +1, slF.axis, bandpass ? xDiv0 : xBack0, details,
@@ -415,7 +448,7 @@ void drawBox(DiagramPainter &d, const Layout &L, const EnclosureDrawOptions &opt
     tubeArea(frontPort, slF, kT, +1);
     tubeArea(rearPort,  slR, xBack0, -1);
     QStringList unplaced;                       // volumes with no room in the drawing
-    auto volume = [&](double x0, double x1, double litres, const QString &sub) {
+    auto volume = [&](double x0, double x1, double litres, const QString &sub, bool stuffed) {
         const bool whole = std::fabs(litres - std::round(litres)) < 0.05;      // 12.5 L is not "13 L"
         const QString t = QStringLiteral("%1 L").arg(litres, 0, 'f', whole && litres >= 10.0 ? 0 : 1);
         const QSizeF ts = d.textSize(t, true, pt);
@@ -428,6 +461,12 @@ void drawBox(DiagramPainter &d, const Layout &L, const EnclosureDrawOptions &opt
             const double cx = left + w / 2.0 + fx * (right - left - w);
             const double y0 = top ? v.Y(kT) + 3.0 : v.Y(kT + H) - h - 4.0;
             if (taken.intersects(QRectF(cx - w / 2.0, y0, w, h))) return false;
+            if (stuffed) {                      // keep the figure readable among the dots
+                QPainterPath plate;
+                plate.addRect(QRectF(cx - w / 2.0, y0, w, h));
+                d.fill(plate, Theme::instance().printing() ? QColor(Qt::white)
+                                                           : Theme::instance().sunkenBg());
+            }
             d.text(QPointF(cx, y0 + ts.height() - 2.0), t, Align::Center, d.ink(), true, pt);
             if (withSub)
                 d.text(QPointF(cx, y0 + h - 2.0), sub, Align::Center, d.muted());
@@ -443,11 +482,12 @@ void drawBox(DiagramPainter &d, const Layout &L, const EnclosureDrawOptions &opt
         unplaced << (sub.isEmpty() ? t : QStringLiteral("%1 %2").arg(t, sub));
     };
     if (bandpass) {
-        volume(kT, xDiv0, L.frontVolume_L, QStringLiteral("front"));
+        volume(kT, xDiv0, L.frontVolume_L, QStringLiteral("front"), L.frontStuffing_kgm3 > 0.0);
         volume(xDiv1, xBack0, L.volume_L,
-               L.type == ET::Bandpass4 ? QStringLiteral("rear, sealed") : QStringLiteral("rear"));
+               L.type == ET::Bandpass4 ? QStringLiteral("rear, sealed") : QStringLiteral("rear"),
+               L.stuffing_kgm3 > 0.0);
     } else {
-        volume(kT, xBack0, L.volume_L, QString());     // toward the back, clear of the driver
+        volume(kT, xBack0, L.volume_L, QString(), L.stuffing_kgm3 > 0.0);   // toward the back, clear of the driver
     }
     if (L.drivers > 1 || L.isobaric) {
         QString t = L.drivers > 1 ? QStringLiteral("× %1").arg(L.drivers) : QString();

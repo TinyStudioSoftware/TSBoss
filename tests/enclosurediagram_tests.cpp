@@ -7,8 +7,10 @@
 #include <QApplication>
 #include <QImage>
 #include <QPainter>
+#include <algorithm>
 #include <cstdio>
 #include <cmath>
+#include <utility>
 
 static int g_failures = 0;
 static void check(bool cond, const char *msg) {
@@ -150,6 +152,48 @@ int main(int argc, char **argv)
               "a box that fills the height is drawn smaller to make room for them");
         check(render(vented(), Detail::Section) != render(vented(), Detail::Thumbnail),
               "the section adds the air path to the thumbnail");
+    }
+
+    // ── Stuffing shows as dots in the chamber that has it ─────────
+    {
+        BoxModel s = sealed(), v = vented();
+        const int emptyS = ink(render(s, Detail::Section)), emptyV = ink(render(v, Detail::Section));
+        s.stuffing_kgm3 = 16.0; v.stuffing_kgm3 = 8.0;
+        check(ink(render(s, Detail::Section)) > emptyS + 200 && ink(render(v, Detail::Section)) > emptyV + 200,
+              "a stuffed box is dotted");
+        check(ink(render(s, Detail::Thumbnail)) > ink(render(sealed(), Detail::Thumbnail)),
+              "also in the thumbnail");
+        check(render(s, Detail::Full) != render(sealed(), Detail::Full)
+              && scaleOf(s, 0.0, Detail::Full) <= scaleOf(sealed(), 0.0, Detail::Full),
+              "the full view says how much wool that is, and makes room for it");
+
+        // Bandpass: each chamber on its own. The front one is on the left.
+        // Stuffing the front chamber also shortens its port, which would move
+        // the whole drawing; the empty box it is compared with is therefore
+        // tuned higher by what the wool adds, which takes the very same port.
+        const BoxModel bp = bandpass(ET::Bandpass4);
+        BoxModel front = bp, frontEmpty = bp, rear = bp;
+        front.stuffingFront_kgm3 = 16.0;
+        frontEmpty.fbFront = bp.fbFront * std::sqrt(stuffing::apparentVolumeFactor(16.0));
+        rear.stuffing_kgm3 = 16.0;
+        auto changedColumns = [&](const BoxModel &with, const BoxModel &without) {
+            const QImage a = render(with, Detail::Section), b = render(without, Detail::Section);
+            int lo = a.width(), hi = -1;                        // first and last column that differs
+            for (int x = 0; x < a.width(); ++x)
+                for (int y = 0; y < a.height(); ++y)
+                    if (a.pixel(x, y) != b.pixel(x, y)) { lo = std::min(lo, x); hi = std::max(hi, x); break; }
+            return std::pair<int, int>(lo, hi);
+        };
+        const auto cf = changedColumns(front, frontEmpty), cr = changedColumns(rear, bp);
+        std::printf("      bandpass dots: front chamber columns %d-%d, rear %d-%d\n",
+                    cf.first, cf.second, cr.first, cr.second);
+        check(cf.second >= 0 && cr.second >= 0 && cf.second < cr.first,
+              "bandpass: front and rear stuffing are drawn in their own chambers");
+
+        BoxModel ib = driver(); ib.encType = ET::IB;
+        BoxModel ibStuffed = ib; ibStuffed.stuffing_kgm3 = 16.0;
+        check(render(ib, Detail::Full) == render(ibStuffed, Detail::Full),
+              "an infinite baffle has nothing to stuff");
     }
 
     // ── Nothing to draw ───────────────────────────────────────────

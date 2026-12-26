@@ -50,7 +50,7 @@ static double lineDriverX_mm(const BoxModel &m, double f, double power, bool sec
     const auto s = pp::lineSolve(m, f);
     const double Sd = m.Sd_cm2 * 1e-4;
     const double v  = std::abs(second ? s.exit : s.cone) / Sd;
-    return v * std::sqrt(power * s.Zin) / (2.0 * pp::PI * f) * 1000.0;
+    return std::sqrt(2.0) * v * std::sqrt(power * s.Zin) / (2.0 * pp::PI * f) * 1000.0;   // peak
 }
 
 int main()
@@ -116,8 +116,7 @@ int main()
         check(b2.pMax >= below.pMax,
               "vented: doubling Xmax never lowers max power");
 
-        const SplContext c = makeSplContext(m);
-        const double db = maxSplDb(m, c, 40.0, maxPowerAt(m, 40.0));
+        const double db = maxSplDb(m, 40.0, maxPowerAt(m, 40.0));
         check(std::isfinite(db) && db > m.spl,
               "vented: max SPL above rated 1 W level when P_max > 1 W");
     }
@@ -398,17 +397,105 @@ int main()
               "thermal: capacity scales with driver count");
         m.numDrivers = 1;
 
-        const SplContext c = makeSplContext(m);
-        const double base = splSmallSignalDb(m, c, 1000.0);
-        const double th   = thermalSplDb(m, c, 1000.0);
-        check(std::isfinite(th)
-              && std::abs(th - (base + 10.0 * std::log10(200.0))) < 1e-9,
-              "thermal: SPL ceiling = small-signal + 10*log10(Pe)");
+        const double th = thermalSplDb(m, 1000.0);
+        check(std::isfinite(th) && std::abs(th - splAtPowerDb(m, 1000.0, 200.0)) < 1e-9,
+              "thermal: SPL ceiling = the level at the rated power");
 
         m.pe_W = 0.0;
         check(thermalPowerLimit(m) == 0.0, "thermal: unknown Pe -> no capacity");
-        check(!std::isfinite(thermalSplDb(m, c, 1000.0)),
+        check(!std::isfinite(thermalSplDb(m, 1000.0)),
               "thermal: unknown Pe yields NaN ceiling");
+    }
+
+    // ── Travel and level from first principles ────────────────────
+    // Drive each box with a sine of known RMS voltage, follow it in time, and
+    // compare what the cone and the air do with what the plots are told.
+    {
+        BoxModel sealed = makeSealed(), ib = makeSealed(), two = makeSealed();
+        // A driver whose Q values follow from its motor, so closed form and circuit agree.
+        for (BoxModel *b : {&sealed, &ib, &two}) {
+            b->Qes = 2.0 * pp::PI * b->fs * b->mms_g * 1e-3 * b->Re / (b->BL * b->BL);
+            b->Qts = b->Qms * b->Qes / (b->Qms + b->Qes);
+        }
+        ib.encType = BoxModel::EncType::IB; ib.alpha = 0.0; ib.Fc = ib.fs; ib.Qtc = ib.Qts;
+        two.numDrivers = 2; two.wiringMode = BoxModel::WiringMode::Separate;
+        BoxModel bp4 = makeVented(); bp4.encType = BoxModel::EncType::Bandpass4;
+        bp4.volumeFront_L = 25.0; bp4.fbFront = 60.0; bp4.QLFront = 7.0;
+        BoxModel bp6 = bp4; bp6.encType = BoxModel::EncType::Bandpass6; bp6.fb = 28.0;
+        bp6.portFrontWidth_mm = 90.0;
+        const struct { const char *name; BoxModel m; } boxes[] = {
+            {"sealed", sealed}, {"infinite baffle", ib}, {"two sealed, own amps", two},
+            {"vented", makeVented()}, {"BP4", bp4}, {"BP6", bp6}, {"line", makeLine()} };
+
+        for (const auto &b : boxes) {
+            const BoxModel &m = b.m;
+            const double N = m.numDrivers, Sd = m.Sd_cm2 * 1e-4;
+            double worstX = 0.0, worstDb = 0.0;
+            for (double f : {20.0, 32.0, 52.0, 90.0}) {
+                const double P = 40.0, w = 2.0 * pp::PI * f;
+                // Power is the mean of |v·i| at the terminals: P/N per driver.
+                std::complex<double> cone, net;    // per RMS volt on the terminals
+                double Z;
+                if (isVented(m))        { auto s = pp::portedSolve(m, f, P);  cone = s.cone; net = s.cone - s.port; Z = s.Zin; }
+                else if (isBandpass(m)) { cone = pp::bandpassAmplitudes(m, f, P).cone; net = pp::bandpassSplRaw(m, f, P) / w; Z = pp::bandpassImpedance(m, f, P); }
+                else if (isTL(m))       { auto s = pp::lineSolve(m, f); cone = s.cone; net = s.cone - s.exit; Z = s.Zin; }
+                else {
+                    const double Cms = 1.0 / (std::pow(2.0 * pp::PI * m.Fc, 2) * m.mms_g * 1e-3);
+                    const std::complex<double> Zm(sealedMechResistance(m), w * m.mms_g * 1e-3 - 1.0 / (w * Cms));
+                    const std::complex<double> Ze = m.Re + m.BL * m.BL / Zm;
+                    cone = net = N * Sd * (m.BL / Ze) / Zm;   // each on its own amp
+                    Z = std::abs(Ze);
+                }
+                const double amps  = m.wiringMode == BoxModel::WiringMode::Separate ? N : 1.0;
+                const double Vpeak = std::sqrt(2.0) * std::sqrt(P / amps * Z);
+                double xLo = 0.0, xHi = 0.0, p2 = 0.0;
+                constexpr int kSteps = 3600;
+                for (int i = 0; i < kSteps; ++i) {
+                    const std::complex<double> turn = std::polar(1.0, 2.0 * pp::PI * i / kSteps);
+                    const double x = (cone / (N * Sd) * Vpeak * turn / std::complex<double>(0.0, w)).real();
+                    const double p = (net * Vpeak * turn * std::complex<double>(0.0, w)).real() * pp::RHO / (2.0 * pp::PI);
+                    xLo = std::min(xLo, x); xHi = std::max(xHi, x); p2 += p * p / kSteps;
+                }
+                const double swing = (xHi - xLo) / 2.0 * 1000.0;
+                const double db    = 20.0 * std::log10(std::sqrt(p2) / 20e-6);
+                worstX  = std::max(worstX,  std::fabs(coneDisplacement_mm(m, f, P) / swing - 1.0));
+                worstDb = std::max(worstDb, std::fabs(splAtPowerDb(m, f, P) - db));
+            }
+            std::printf("      %s: travel %.1e, level %.1e dB off the sine\n", b.name, worstX, worstDb);
+            check(worstX < 1e-4 && worstDb < 1e-3, "travel is the peak of the sine, level that of its air");
+        }
+
+        // Port speed likewise: the peak of the air swinging through the port.
+        {
+            const BoxModel v = makeVented();
+            bool ok = true, atLimit = false;
+            for (double f : {20.0, 32.0, 60.0}) {
+                const auto s = pp::portedSolve(v, f, 40.0);
+                const double peak = std::sqrt(2.0) * std::abs(s.port) * std::sqrt(40.0 * s.Zin) / pp::portArea_m2(v);
+                if (std::fabs(pp::portAirVelocity(v, f, 40.0) / peak - 1.0) > 1e-3) ok = false;
+                for (bool front : {true, false}) {
+                    const auto b = pp::bandpassSolve(bp6, f, 40.0);
+                    const double area = front ? pp::portFrontArea_m2(bp6) : pp::portArea_m2(bp6);
+                    const double pk = std::sqrt(2.0) * std::abs(front ? b.frontPort : b.rearPort)
+                                    * std::sqrt(40.0 * b.Zin) / area;
+                    if (std::fabs(pp::bandpassPortVelocity(bp6, f, 40.0, front) / pk - 1.0) > 1e-3) ok = false;
+                }
+                const auto mp = maxPowerAt(v, f);
+                if (mp.limiter == MaxSplPoint::Port)
+                    atLimit = std::fabs(pp::portAirVelocity(v, f, mp.pMax) - 17.0) < 0.05;
+            }
+            check(ok, "port speed is the peak of the air in the port (vented, BP6 front and rear)");
+            check(atLimit, "a port-limited box is driven to a peak of 17 m/s");
+        }
+
+        // At Xmax a sealed box plays what a piston of its size does, whatever
+        // its impedance is there: at the peak as well as away from it.
+        for (double f : {20.0, sealed.Fc, 90.0}) {
+            const double w = 2.0 * pp::PI * f;
+            const double p = pp::RHO * w * w * sealed.Sd_cm2 * 1e-4 * sealed.xmax_mm * 1e-3 / std::sqrt(2.0) / (2.0 * pp::PI);
+            check(std::fabs(maxSplDb(sealed, f, maxPowerAt(sealed, f)) - 20.0 * std::log10(p / 20e-6)) < 0.02,
+                  "sealed: max SPL is that of a piston at Xmax");
+        }
     }
 
     if (g_failures) std::printf("\n%d FAILURE(S)\n", g_failures);

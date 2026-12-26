@@ -184,6 +184,7 @@ private:
     QDoubleSpinBox    *m_volume       = nullptr, *m_volumeFront = nullptr;
     QDoubleSpinBox    *m_inFb         = nullptr, *m_inFbFront   = nullptr;
     QDoubleSpinBox    *m_inQL         = nullptr, *m_inQLFront   = nullptr;
+    QDoubleSpinBox    *m_stuffing     = nullptr, *m_stuffingFront = nullptr;   ///< box chambers
     // Optional inside dimensions of the box (0 = "auto": worked out from the
     // volume). Drawing and fit checks only; sealed, vented and bandpass.
     QWidget           *m_boxDimsRow   = nullptr;
@@ -191,7 +192,10 @@ private:
     QLabel            *m_boxNote      = nullptr;   ///< infinite baffle: nothing to size
     // Sizing suggestions (alignments.h)
     QWidget           *m_suggestGroup = nullptr;
-    std::array<ui::SuggestionButton *, 2> m_suggestBtn{};
+    std::array<ui::SuggestionButton *, 3> m_suggestBtn{};
+    QWidget           *m_loudRow      = nullptr;   ///< what the "loudest" one is asked for
+    QDoubleSpinBox    *m_loudFreq     = nullptr, *m_loudVolume = nullptr;
+    QLabel            *m_suggestNote  = nullptr;
     QList<alignments::Suggestion> m_suggestions;
     BoxModel           m_suggestFor;               ///< inputs the suggestions were computed for
     bool               m_suggestValid = false;
@@ -234,7 +238,7 @@ private:
 
     // Results and drawing
     struct ResultRow { QLabel *label = nullptr, *value = nullptr, *unit = nullptr; };
-    std::array<ResultRow, 7> m_results;
+    std::array<ResultRow, 9> m_results;
     QLabel            *m_paramWarnLbl = nullptr;   ///< driver-parameter sanity warnings
     DiagramView       *m_encDiagram   = nullptr;
 

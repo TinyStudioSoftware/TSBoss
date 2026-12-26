@@ -1532,20 +1532,19 @@ void MaxSplPlot::paintEvent(QPaintEvent *)
     for (int mi = 0; mi < m_models.size(); ++mi) {
         const BoxModel &m = m_models[mi];
         if (!hasMaxSplData(m)) continue;
-        const SplContext ctx = makeSplContext(m);
         const bool hasPe = thermalPowerLimit(m) > 0.0;
         Curve cv; cv.modelIdx = mi;
         cv.pts.reserve(N + 1);
         for (int i = 0; i <= N; ++i) {
             const double f  = std::pow(10.0, lfMin + (lfMax-lfMin)*i/double(N));
-            const double db = maxSplDb(m, ctx, f, maxPowerAt(m, f));
+            const double db = maxSplDb(m, f, maxPowerAt(m, f));
             if (std::isfinite(db) && db >= -20.0) {
                 cv.pts.append(QPointF(f, db));
                 yMax = std::max(yMax, db);
                 yMin = std::min(yMin, db);
             }
             if (hasPe) {
-                const double dbTh = thermalSplDb(m, ctx, f);
+                const double dbTh = thermalSplDb(m, f);
                 if (std::isfinite(dbTh) && dbTh >= -20.0) {
                     cv.thermalPts.append(QPointF(f, dbTh));
                     yMax = std::max(yMax, dbTh);
@@ -1670,14 +1669,13 @@ void MaxSplPlot::paintEvent(QPaintEvent *)
         QVector<CursorEntry> entries;
         for (const auto &cv : curves) {
             const BoxModel &m = m_models[cv.modelIdx];
-            const SplContext ctx = makeSplContext(m);
             const auto mp = maxPowerAt(m, m_cursorFreq);
-            double  db  = maxSplDb(m, ctx, m_cursorFreq, mp);
+            double  db  = maxSplDb(m, m_cursorFreq, mp);
             double  pwW = mp.pMax;
             QString lim = mp.limiter == MaxSplPoint::Port ? "port" : "Xmax";
             const double pTh = thermalPowerLimit(m);
             if (pTh > 0.0 && pTh < pwW) {
-                const double dbTh = thermalSplDb(m, ctx, m_cursorFreq);
+                const double dbTh = thermalSplDb(m, m_cursorFreq);
                 if (std::isfinite(dbTh)) { db = dbTh; pwW = pTh; lim = "Pe"; }
             }
             if (!std::isfinite(db)) continue;

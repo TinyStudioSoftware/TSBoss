@@ -39,7 +39,7 @@ struct PortSpec {
     double insert_m  = 0.0;     ///< round: how far the tube reaches into the box
     double wall_m    = 0.0;     ///< round: tube wall thickness
     int    flare     = 0;       ///< 0 straight, 1 outer end, 2 both ends
-    double volume_m3 = 0.0;     ///< chamber the port tunes
+    double volume_m3 = 0.0;     ///< chamber the port tunes, as large as it acts (stuffing included)
     double fb        = 0.0;     ///< tuning frequency [Hz]
 };
 
@@ -111,7 +111,10 @@ inline PortSpec mainPort(const BoxModel &m)
     p.insert_m  = m.portInsertDepth_mm / 1000.0;
     p.wall_m    = m.portWallThick_mm   / 1000.0;
     p.flare     = m.portFlare;
-    p.volume_m3 = (bp4 ? m.volumeFront_L : m.volumeL) * 1e-3;
+    // Stuffing makes the chamber act larger, so the same tuning takes a
+    // shorter port (pp::portZ tunes against the same compliance).
+    p.volume_m3 = (bp4 ? pp::apparentVolume_L(m.volumeFront_L, m.stuffingFront_kgm3)
+                       : pp::apparentVolume_L(m.volumeL,       m.stuffing_kgm3)) * 1e-3;
     p.fb        = bp4 ? m.fbFront : m.fb;
     return p;
 }
@@ -130,7 +133,7 @@ inline PortSpec frontPort(const BoxModel &m)
     p.insert_m  = m.portFrontInsertDepth_mm / 1000.0;
     p.wall_m    = m.portFrontWallThick_mm   / 1000.0;
     p.flare     = m.portFrontFlare;
-    p.volume_m3 = m.volumeFront_L * 1e-3;
+    p.volume_m3 = pp::apparentVolume_L(m.volumeFront_L, m.stuffingFront_kgm3) * 1e-3;
     p.fb        = m.fbFront;
     return p;
 }

@@ -60,6 +60,17 @@ inline bool hasSystemZData(const BoxModel &m)
     return m.Re > 0 && m.BL > 0 && m.mms_g > 0 && m.Qms > 0 && m.Fc > 0 && m.alpha > 0;
 }
 
+// Sealed / IB: mechanical resistance of ONE driver at the system resonance:
+// its suspension's, plus what the stuffing of a sealed box takes out of the
+// air (pp::sealedStuffingLoss; nothing for an empty box or a baffle).
+inline double sealedMechResistance(const BoxModel &m)
+{
+    const double wc    = 2.0 * pp::PI * m.Fc;
+    const double mms   = m.mms_g * 1e-3;
+    const double Qms_c = m.Qms * (isIB(m) ? 1.0 : std::sqrt(m.alpha + 1.0));
+    return wc * mms / Qms_c + wc * mms * pp::sealedStuffingLoss(m, m.alpha, m.Fc);
+}
+
 // Sealed / IB: |Z(f)| of ONE driver in its share of the box. Uses the
 // pre-computed Fc (which already incorporates box stiffness and N*Vas), so the
 // single-driver equivalent circuit is exact for every wiring mode.
@@ -68,8 +79,7 @@ inline double sealedDriverImpedance(const BoxModel &m, double f)
     const double wc      = 2.0 * pp::PI * m.Fc;
     const double mms     = m.mms_g * 1e-3;
     const double Cms_box = 1.0 / (wc * wc * mms);
-    const double Qms_c   = m.Qms * (isIB(m) ? 1.0 : std::sqrt(m.alpha + 1.0));
-    const double Rms_box = wc * mms / Qms_c;
+    const double Rms_box = sealedMechResistance(m);
     const double w       = 2.0 * pp::PI * f;
     const double Zm_i    = w * mms - 1.0 / (w * Cms_box);
     const double Zm2     = Rms_box * Rms_box + Zm_i * Zm_i;
@@ -97,6 +107,7 @@ inline double systemImpedance(const BoxModel &m, double f, double power)
 // `power` is the TOTAL electrical power into the whole system (the plots pass
 // per-driver power × N in "Per Driver" mode), shared equally by the N drivers.
 // Uses the same motional-impedance circuit as the voltage/impedance plots.
+using pp::kPeakOfRms;   // the circuit yields RMS, Xmax is a peak
 inline double coneDisplacement_mm(const BoxModel &m, double f, double power)
 {
     if (power <= 0) return 0.0;
@@ -124,7 +135,7 @@ inline double coneDisplacement_mm(const BoxModel &m, double f, double power)
             v_1V = std::abs(s.cone) / Sd;
             V    = pp::driveVoltage(m, power, s.Zin);
         }
-        return v_1V * V / omega * 1000.0;
+        return kPeakOfRms * v_1V * V / omega * 1000.0;
     }
 
     if (isVented(m)) {
@@ -139,7 +150,7 @@ inline double coneDisplacement_mm(const BoxModel &m, double f, double power)
         const double Z = pp::portedImpedance(m, f, power);
         if (Z <= 0) return 0.0;
         // |x| = |v_1V|·V / ω, with V the terminal voltage for this total power
-        return v_1V * pp::driveVoltage(m, power, Z) / omega * 1000.0;
+        return kPeakOfRms * v_1V * pp::driveVoltage(m, power, Z) / omega * 1000.0;
     } else if (isBandpass(m)) {
         if (isBP6(m) ? !pp::hasBP6Data(m) : !pp::hasBP4Data(m)) return 0.0;
         const double Sd = pp::driverScaling(m).Sd;   // cone = (N·Sd)·v, as above
@@ -148,14 +159,13 @@ inline double coneDisplacement_mm(const BoxModel &m, double f, double power)
         const double v_1V = std::abs(a.cone) / Sd;
         const double Z = pp::bandpassImpedance(m, f, power);
         if (Z <= 0) return 0.0;
-        return v_1V * pp::driveVoltage(m, power, Z) / omega * 1000.0;
+        return kPeakOfRms * v_1V * pp::driveVoltage(m, power, Z) / omega * 1000.0;
     } else {
         if (!hasSystemZData(m)) return 0.0;
         const double wc      = 2.0 * pp::PI * m.Fc;
         const double mms     = m.mms_g * 1e-3;
         const double Cms_box = 1.0 / (wc * wc * mms);
-        const double Qms_c   = m.Qms * (isIB(m) ? 1.0 : std::sqrt(m.alpha + 1.0));
-        const double Rms_box = wc * mms / Qms_c;
+        const double Rms_box = sealedMechResistance(m);
         const double Zm_i    = omega * mms - 1.0 / (omega * Cms_box);
         const double Zm_abs  = std::sqrt(Rms_box * Rms_box + Zm_i * Zm_i);
         const double Z_drv   = sealedDriverImpedance(m, f);
@@ -166,7 +176,7 @@ inline double coneDisplacement_mm(const BoxModel &m, double f, double power)
         // system impedance was only right for series wiring.)
         // |x| = BL · |I| / (|Zm| · ω)
         const double N = std::max(1, m.numDrivers);
-        return m.BL * std::sqrt(power / (N * Z_drv)) / (Zm_abs * omega) * 1000.0;
+        return kPeakOfRms * m.BL * std::sqrt(power / (N * Z_drv)) / (Zm_abs * omega) * 1000.0;
     }
 }
 
@@ -300,17 +310,45 @@ inline MaxSplPoint maxPowerAt(const BoxModel &m, double f)
     return out;
 }
 
-/// SPL [dB] at the maximum allowed power: small-signal curve + 10·log10(P).
-/// (Linear extrapolation by allowed power; the power limit itself already
-/// accounts for port compression via the power-aware solvers.)
-inline double maxSplDb(const BoxModel &m, const SplContext &c, double f,
-                       const MaxSplPoint &mp)
+/// Level [dB, 1 m, half space] of a net volume velocity [m³/s RMS] at f.
+inline double levelOfFlowDb(double f, double Urms)
 {
-    const double base = splSmallSignalDb(m, c, f);
-    if (!std::isfinite(base) || mp.pMax <= 0.0)
-        return std::numeric_limits<double>::quiet_NaN();
-    return base + 10.0 * std::log10(mp.pMax);
+    const double p = pp::RHO * f * Urms;           // ρ·ω·U / 2π
+    return p > 0.0 ? 20.0 * std::log10(p / 20e-6) : std::numeric_limits<double>::quiet_NaN();
 }
+
+/// SPL [dB, 1 m] with `power` [W] actually going into the system at f.
+///
+/// From the same circuit, voltage and power as coneDisplacement_mm, so a cone
+/// at Xmax always gives the level a piston of that size and travel gives. (The
+/// 1 W curve plus 10·log10(P) does not: that watt is a fixed voltage, while the
+/// limits count watts into the impedance at f, which differs by up to 10 times
+/// at an impedance peak.) Port compression at this power is included.
+inline double splAtPowerDb(const BoxModel &m, double f, double power)
+{
+    constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+    if (!hasExcursionData(m) || power <= 0.0 || f <= 0.0) return kNaN;
+    const double w = 2.0 * pp::PI * f;
+    double Urms = 0.0;
+    if (isVented(m)) {
+        const auto s = pp::portedSolve(m, f, power);
+        Urms = std::abs(s.cone - s.port) * pp::driveVoltage(m, power, s.Zin);
+    } else if (isBandpass(m)) {
+        Urms = pp::bandpassSplRaw(m, f, power) / w
+             * pp::driveVoltage(m, power, pp::bandpassImpedance(m, f, power));
+    } else if (isTL(m)) {
+        const double Z = pp::lineImpedance(m, f, power);
+        Urms = pp::lineSplRaw(m, f) / w
+             * (m.lineDualDriver ? std::sqrt(power * Z) : pp::driveVoltage(m, power, Z));
+    } else {
+        Urms = coneDisplacement_mm(m, f, power) / kPeakOfRms * 1e-3 * w * pp::driverScaling(m).Sd;
+    }
+    return levelOfFlowDb(f, Urms);
+}
+
+/// SPL [dB] at the maximum allowed power.
+inline double maxSplDb(const BoxModel &m, double f, const MaxSplPoint &mp)
+{ return splAtPowerDb(m, f, mp.pMax); }
 
 // ── Thermal (rated RMS power) limit ───────────────────────────────
 
@@ -321,15 +359,8 @@ inline double thermalPowerLimit(const BoxModel &m)
     return m.pe_W > 0.0 ? m.pe_W * std::max(1, m.numDrivers) : 0.0;
 }
 
-/// SPL [dB] ceiling at the thermal limit: the small-signal curve driven at
-/// the full rated power. Where the mechanical (Xmax/port) ceiling exceeds
-/// this line, the design would cook the voice coil before hitting Xmax.
+/// SPL [dB] ceiling at the thermal limit: the full rated power into the system.
+/// Where the mechanical (Xmax/port) ceiling exceeds this line, the design would cook the voice coil before hitting Xmax.
 /// NaN when Pe is unknown or the model has no curve.
-inline double thermalSplDb(const BoxModel &m, const SplContext &c, double f)
-{
-    const double P    = thermalPowerLimit(m);
-    const double base = splSmallSignalDb(m, c, f);
-    if (!std::isfinite(base) || P <= 0.0)
-        return std::numeric_limits<double>::quiet_NaN();
-    return base + 10.0 * std::log10(P);
-}
+inline double thermalSplDb(const BoxModel &m, double f)
+{ return splAtPowerDb(m, f, thermalPowerLimit(m)); }

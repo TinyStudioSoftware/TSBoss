@@ -277,7 +277,10 @@ struct Layout {
     bool    lineClosed      = false;
     bool    lineDual        = false;
     bool    lineFlip        = false;
-    double  stuffing_kgm3   = 0.0;
+
+    // Damping wool: in the box (bandpass: its rear chamber) or along the line.
+    double  stuffing_kgm3      = 0.0;
+    double  frontStuffing_kgm3 = 0.0;    ///< bandpass: front chamber
 
     /// Entered box too low to put the port under the driver, but wide enough
     /// for the two side by side: the port is beyond the section plane.
@@ -445,6 +448,7 @@ inline Layout layoutFor(const BoxModel &m)
         // The port, when there is one, sits under the driver on the baffle.
         const portgeo::PortSpec port = m.encType == ET::Vented ? portgeo::mainPort(m) : portgeo::PortSpec{};
         l.volume_L = m.volumeL;
+        l.stuffing_kgm3 = m.stuffing_kgm3;
         l.box      = boxFor(m.volumeL * 1e-3, std::max(driverRow_m(l), portRow_m(port)),
                             driverBand_m(l) + portBand_m(port), boxGiven(m));
         l.valid    = l.box.w > 0.0 && l.box.h > 0.0 && l.box.d > 0.0;
@@ -484,6 +488,8 @@ inline Layout layoutFor(const BoxModel &m)
     case ET::Bandpass6: {
         l.volume_L      = m.volumeL;
         l.frontVolume_L = m.volumeFront_L;
+        l.stuffing_kgm3      = m.stuffing_kgm3;
+        l.frontStuffing_kgm3 = m.stuffingFront_kgm3;
         // The driver sits on the divider; the ports leave through the end walls.
         const portgeo::PortSpec main  = portgeo::mainPort(m);
         const portgeo::PortSpec front = portgeo::frontPort(m);

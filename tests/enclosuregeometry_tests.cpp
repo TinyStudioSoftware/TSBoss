@@ -235,6 +235,21 @@ int main()
         const Layout lib = layoutFor(ib);
         check(lib.valid && lib.box.w == 0.0 && lib.sizeNote().isEmpty(), "infinite baffle: no box");
 
+        // Stuffing travels with the chamber it is in.
+        {
+            BoxModel s = driver();
+            s.encType = BoxModel::EncType::Sealed; s.volumeL = 20.0; s.stuffing_kgm3 = 12.0;
+            s.stuffingFront_kgm3 = 5.0;                           // not a bandpass: ignored
+            const Layout ls = layoutFor(s);
+            check(ls.stuffing_kgm3 == 12.0 && ls.frontStuffing_kgm3 == 0.0, "sealed: stuffing in the box");
+            s.encType = BoxModel::EncType::Bandpass4; s.volumeFront_L = 15.0; s.fbFront = 60.0;
+            const Layout lb4 = layoutFor(s);
+            check(lb4.stuffing_kgm3 == 12.0 && lb4.frontStuffing_kgm3 == 5.0,
+                  "bandpass: rear and front stuffing kept apart");
+            s.encType = BoxModel::EncType::IB;
+            check(layoutFor(s).stuffing_kgm3 == 0.0, "infinite baffle: none");
+        }
+
         // Transmission line.
         BoxModel tl = driver();
         tl.encType = BoxModel::EncType::TransmissionLine;

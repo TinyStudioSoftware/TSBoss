@@ -30,16 +30,16 @@ struct BPAmps { Cpx cone, rearPort, frontPort; };
 // NOTE: unlike pp::portZ, the bandpass chamber model does not apply the mapVelCoeff
 // tuning-shift term (it defaults to 0 / off in v1); Map is velocity-independent here.
 
-// Velocity-aware per-chamber acoustic impedance. u = port air velocity [m/s];
+// Velocity-aware per-chamber acoustic impedance. box = the chamber's air, its
+// stuffing included (pp::chamberOf); u = port air velocity [m/s];
 // Ap = per-port area [m²]; flare selects the turbulent loss coefficient;
 // nPorts = identical ports on this chamber (their turbulent loss combines in
 // parallel — see pp::portTurbR).
-inline Cpx chamberAcousticZ(double Vb_L, double fb, double QL_, double omega,
+inline Cpx chamberAcousticZ(const Chamber &box, double fb, double QL_, double omega,
                             double u, double Ap, int flare, int nPorts)
 {
-    const double Vb  = Vb_L * 1e-3;
-    const double Cab = Vb / (RHO * g_C * g_C);
-    const Cpx Zcab(0.0, -1.0/(omega*Cab));
+    const double Cab = box.Cab;
+    const Cpx Zcab = chamberZ(box, omega);
     if (fb <= 0.0) return Zcab;                        // sealed chamber
     const double omegab  = 2.0 * PI * fb;
     const double Map     = 1.0 / (omegab*omegab*Cab);
@@ -49,17 +49,16 @@ inline Cpx chamberAcousticZ(double Vb_L, double fb, double QL_, double omega,
     return Zcab * Zport / (Zcab + Zport);
 }
 
-inline Cpx chamberPortFlow(const Cpx &Sdv, double Vb_L, double fb, double QL_, double omega,
+inline Cpx chamberPortFlow(const Cpx &Sdv, const Chamber &box, double fb, double QL_, double omega,
                            double u, double Ap, int flare, int nPorts)
 {
-    if (fb <= 0.0 || Vb_L <= 0.0) return Cpx(0.0, 0.0);
-    const double Vb  = Vb_L * 1e-3;
-    const double Cab = Vb / (RHO * g_C * g_C);
+    if (fb <= 0.0 || box.Cab <= 0.0) return Cpx(0.0, 0.0);
+    const double Cab = box.Cab;
     const double omegab  = 2.0 * PI * fb;
     const double Map     = 1.0 / (omegab*omegab*Cab);
     const double Rp_visc = omegab * Map / std::max(QL_, 0.1);
     const double Rp_turb = portTurbR(u, Ap, flare, nPorts);
-    const Cpx Zcab(0.0, -1.0/(omega*Cab));
+    const Cpx Zcab = chamberZ(box, omega);
     const Cpx Zport(Rp_visc + Rp_turb, omega*Map);
     const Cpx Za = Zcab * Zport / (Zcab + Zport);
     return (Sdv * Za) / Zport;
@@ -69,13 +68,16 @@ struct BPSolution {
     Cpx    cone, rearPort, frontPort;   // acoustic volume velocities for 1 V input
                                         // (circuit loaded at the converged turbulent state)
     double Zin;                         // |input electrical impedance| [Ω]
-    double uRear, uFront;               // peak port air velocities [m/s] at `power`
+    double uRear, uFront;               // port air velocities [m/s RMS] at `power`; see bandpassPortVelocity
 };
 
 // One core evaluation of the circuit at fixed port velocities (uRear,uFront).
+// rearBox / frontBox are the two chambers (pp::chamberOf); the solver works
+// them out once, as they do not change with frequency or drive level.
 struct BPCore { Cpx cone, rearPort, frontPort; double Zin; };
 inline BPCore bandpassCore(const BoxModel &m, double f, bool bp6,
-                           double uRear, double uFront)
+                           double uRear, double uFront,
+                           const Chamber &rearBox, const Chamber &frontBox)
 {
     const auto   ds     = driverScaling(m);
     const double omega  = 2.0 * PI * f;
@@ -92,10 +94,10 @@ inline BPCore bandpassCore(const BoxModel &m, double f, bool bp6,
     const double ApRear  = std::max(portArea_m2(m), 1e-9);
     const double ApFront = std::max(front.area_m2,  1e-9);
 
-    const Cpx ZaRear  = chamberAcousticZ(m.volumeL,       rearFb,    rearQL,
+    const Cpx ZaRear  = chamberAcousticZ(rearBox,  rearFb,    rearQL,
                                          omega, uRear,  ApRear,  m.portFlare,
                                          m.numPorts);
-    const Cpx ZaFront = chamberAcousticZ(m.volumeFront_L, m.fbFront, m.QLFront,
+    const Cpx ZaFront = chamberAcousticZ(frontBox, m.fbFront, m.QLFront,
                                          omega, uFront, ApFront, front.flare,
                                          front.count);
     const Cpx Za_total = ZaRear + ZaFront;
@@ -111,14 +113,19 @@ inline BPCore bandpassCore(const BoxModel &m, double f, bool bp6,
 
     BPCore c;
     c.cone      = Sdv;
-    c.rearPort  = chamberPortFlow(Sdv, m.volumeL,       rearFb,    rearQL,
+    c.rearPort  = chamberPortFlow(Sdv, rearBox,  rearFb,    rearQL,
                                   omega, uRear,  ApRear,  m.portFlare,
                                   m.numPorts);
-    c.frontPort = chamberPortFlow(Sdv, m.volumeFront_L, m.fbFront, m.QLFront,
+    c.frontPort = chamberPortFlow(Sdv, frontBox, m.fbFront, m.QLFront,
                                   omega, uFront, ApFront, front.flare,
                                   front.count);
     c.Zin = Zin;
     return c;
+}
+inline BPCore bandpassCore(const BoxModel &m, double f, bool bp6, double uRear, double uFront)
+{
+    return bandpassCore(m, f, bp6, uRear, uFront, chamberOf(m.volumeL,       m.stuffing_kgm3),
+                                                   chamberOf(m.volumeFront_L, m.stuffingFront_kgm3));
 }
 
 // Power-aware coupled fixed-point on (uRear,uFront). Mirrors pp::portedSolve:
@@ -135,11 +142,13 @@ inline BPSolution bandpassSolve(const BoxModel &m, double f, double power)
     const int    NRear   = std::max(1, m.numPorts);
     const int    NFront  = front.count;
     constexpr double alpha = 0.5;
+    const Chamber rearBox  = chamberOf(m.volumeL,       m.stuffing_kgm3);
+    const Chamber frontBox = chamberOf(m.volumeFront_L, m.stuffingFront_kgm3);
 
     double uRear = 0.0, uFront = 0.0;
     BPCore c{};
     for (int i = 0; i < 24; ++i) {
-        c = bandpassCore(m, f, bp6, uRear, uFront);
+        c = bandpassCore(m, f, bp6, uRear, uFront, rearBox, frontBox);
         const double V = driveVoltage(m, power, c.Zin);   // power = total into the system
         const double tgtR = bp6 ? std::abs(c.rearPort) * V / (NRear * ApRear) : 0.0;
         const double tgtF =        std::abs(c.frontPort) * V / (NFront * ApFront);
@@ -150,7 +159,7 @@ inline BPSolution bandpassSolve(const BoxModel &m, double f, double power)
         uRear = nR; uFront = nF;
         if (done) break;
     }
-    c = bandpassCore(m, f, bp6, uRear, uFront);   // final self-consistent recompute
+    c = bandpassCore(m, f, bp6, uRear, uFront, rearBox, frontBox);   // final self-consistent recompute
     return { c.cone, c.rearPort, c.frontPort, c.Zin, uRear, uFront };
 }
 
@@ -193,7 +202,7 @@ inline double bandpassImpedance(const BoxModel &m, double f, double power)
 
 // Peak air velocity [m/s] of one bandpass chamber port.
 inline double bandpassPortVelocity(const BoxModel &m, double f, double power, bool front)
-{ auto s = bandpassSolve(m, f, power); return front ? s.uFront : s.uRear; }
+{ auto s = bandpassSolve(m, f, power); return kPeakOfRms * (front ? s.uFront : s.uRear); }
 
 // True when a bandpass model can produce a velocity curve for the given port.
 inline bool hasBandpassPortVelocityData(const BoxModel &m, bool front)

@@ -73,6 +73,19 @@ struct BoxModel
     double  boxHeight_mm = 0.0;
     double  boxDepth_mm  = 0.0;
 
+    // Damping wool in the box, as weight per volume of air [kg/m³]; 0 = empty.
+    // Sealed, vented and bandpass (there: the rear chamber, with the front
+    // chamber's below). It makes the chamber act larger and adds a loss — see
+    // stuffing.h; read it through pp::chamberOf. A transmission line has its
+    // own, lineStuffing_kgm3, and an infinite baffle has no box to stuff.
+    double  stuffing_kgm3      = 0.0;
+    double  stuffingFront_kgm3 = 0.0;   ///< Bandpass front chamber
+
+    // What the "loudest at one frequency" suggestion is asked for (loudestbox.h).
+    // Sizes nothing until that suggestion is used.
+    double  loudFreq_Hz     = 30.0;
+    double  loudMaxVolume_L = 50.0;
+
     // Bandpass front chamber
     double  volumeFront_L      = 40.0;
     double  fbFront            = 60.0;

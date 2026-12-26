@@ -44,6 +44,7 @@ set(PROJECT_SOURCES
     src/plots/modelplots.h
     src/plots/modelplots.cpp
     src/portphysics.h
+    src/stuffing.h
     src/bandpassphysics.h
     src/enclosurewidget.h
     src/enclosurewidget.cpp
@@ -123,6 +124,17 @@ add_executable(linephysics_tests tests/linephysics_tests.cpp)
 target_link_libraries(linephysics_tests PRIVATE Qt6::Core Qt6::Gui)
 target_include_directories(linephysics_tests PRIVATE src)
 add_test(NAME linephysics_tests COMMAND linephysics_tests)
+
+# Stuffing in a box chamber: its anchors, and every box type taking it up.
+add_executable(stuffing_tests tests/stuffing_tests.cpp)
+target_link_libraries(stuffing_tests PRIVATE Qt6::Core Qt6::Gui)
+target_include_directories(stuffing_tests PRIVATE src)
+add_test(NAME stuffing_tests COMMAND stuffing_tests)
+
+add_executable(alignments_tests tests/alignments_tests.cpp)
+target_link_libraries(alignments_tests PRIVATE Qt6::Core Qt6::Gui)
+target_include_directories(alignments_tests PRIVATE src)
+add_test(NAME alignments_tests COMMAND alignments_tests)
 
 add_executable(drivercsv_tests tests/drivercsv_tests.cpp src/drivercsv.cpp)
 target_link_libraries(drivercsv_tests PRIVATE Qt6::Core)
