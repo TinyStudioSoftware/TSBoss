@@ -160,7 +160,8 @@ struct BoxModel
     double  f3      = 0.0;
     double  eta     = 0.0;
     double  spl     = 0.0;
-    double  portF2H = 0.0;  ///< Vented: 2nd pipe harmonic of port = C / Lp_eff [Hz]
+    double  portF1H = 0.0;  ///< Ported: first pipe resonance of the port, c / 2L [Hz]
+    double  portF2H = 0.0;  ///< Ported: second pipe resonance, c / L [Hz]
     // Bandpass results
     double  f3Low            = 0.0;
     double  f3High           = 0.0;

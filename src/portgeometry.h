@@ -90,6 +90,12 @@ inline PortLength portLength(const PortSpec &p)
     return out;
 }
 
+/// Resonance n (1, 2, …) of the port as an organ pipe open at both ends:
+///     f = n·c / (2·L)      L = effective length, end correction included
+/// 0 when there is no such port.
+inline double pipeResonance(const PortLength &len, int n)
+{ return len.effective_m > 0.0 ? n * pp::g_C / (2.0 * len.effective_m) : 0.0; }
+
 /// The port the Port tab's main controls describe:
 ///   vented  – the box's port;
 ///   BP4     – the FRONT chamber's port (edited through the same controls);

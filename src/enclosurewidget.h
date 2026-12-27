@@ -230,7 +230,7 @@ private:
         // readouts
         QLabel *outHead = nullptr, *outLength = nullptr, *outArea = nullptr;
         QLabel *outAir  = nullptr, *outDispl  = nullptr, *outSurface = nullptr;
-        QLabel *outPipe = nullptr;
+        QLabel *outPipe1 = nullptr, *outPipe2 = nullptr;   ///< first and second pipe resonance
     };
     std::array<PortColumn, 2> m_port;
     ui::FormGrid      *m_portGrid = nullptr;

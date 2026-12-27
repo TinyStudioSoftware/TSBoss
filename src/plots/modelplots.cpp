@@ -403,13 +403,15 @@ void ResponsePlot::paintEvent(QPaintEvent *)
             drawMarkerLabel(p, area, x, area.top() + 22, f3_clr,
                             QString("f₋₃ = %1 Hz").arg(am.f3,0,'f',1));
         }
-        if (isVented(am) && am.portF2H > freqLo() && am.portF2H < freqHi()) {
-            const double x = xPx(am.portF2H);
-            QColor h2_clr = am.color; h2_clr.setAlpha(110);
-            p.setPen(QPen(h2_clr, 1.0, Qt::DotLine));
+        for (int n = 1; n <= 2; ++n) {
+            const double fPipe = n == 1 ? am.portF1H : am.portF2H;
+            if (!isVented(am) || fPipe <= freqLo() || fPipe >= freqHi()) continue;
+            const double x = xPx(fPipe);
+            QColor pipe_clr = am.color; pipe_clr.setAlpha(110);
+            p.setPen(QPen(pipe_clr, 1.0, Qt::DotLine));
             p.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()));
-            drawMarkerLabel(p, area, x, area.bottom() - 22, h2_clr,
-                            QString("port pipe %1 Hz").arg(am.portF2H, 0, 'f', 0));
+            drawMarkerLabel(p, area, x, area.bottom() - 22, pipe_clr,
+                            QString("%1 port pipe %2 Hz").arg(n == 1 ? "1st" : "2nd").arg(fPipe, 0, 'f', 0));
         }
         // Reference level: rated SPL, or the passband peak of a bandpass box.
         const double refSpl = isBandpass(am) ? am.peakSpl : am.spl;

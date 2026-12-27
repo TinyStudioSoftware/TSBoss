@@ -46,7 +46,7 @@ inline BoxModel simulated(const BoxModel &m)
     BoxModel mm = mounting::withMounting(withEffectiveMass(m));
     mm.alpha = m.alpha; mm.Fc = m.Fc; mm.Qtc = m.Qtc;
     mm.f3 = m.f3; mm.eta = m.eta; mm.spl = m.spl;
-    mm.portF2H = m.portF2H;
+    mm.portF1H = m.portF1H; mm.portF2H = m.portF2H;
     return mm;
 }
 

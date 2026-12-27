@@ -884,7 +884,9 @@ QString tablesSection(const QList<Entry> &es, const PdfReportOptions &o, QSize e
                         .arg(flareText(m.portFlare), flareText(m.portFrontFlare));
                 return flareText(m.portFlare);      // vented, BP4 and BP6 rear: the main port
             })},
-        {"Port 2nd harmonic (Hz)", "Pipe resonance of the port; keep it above the passband",
+        {"Port 1st resonance (Hz)", "The port rings like an organ pipe from here up; keep it above the passband",
+            raw([](const BoxModel &m){ return (hasPort(m.encType) && m.portF1H > 0) ? fmt(m.portF1H, 0) : naCell(); })},
+        {"Port 2nd resonance (Hz)", "Second pipe resonance of the port, at twice the first",
             raw([](const BoxModel &m){ return (hasPort(m.encType) && m.portF2H > 0) ? fmt(m.portF2H, 0) : naCell(); })},
         // ── Transmission line (rows vanish unless a line model is included) ──
         {"Line length (m)", "Length of the duct behind the driver",

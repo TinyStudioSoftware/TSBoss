@@ -804,9 +804,10 @@ void EnclosureWidget::recalculate(int index)
         }
     }
 
-    // Where the port starts to ring like a pipe: c / effective length.
-    const double portLen = portgeo::portLength(portgeo::mainPort(m)).effective_m;
-    m.portF2H = portLen > 0.0 ? g_C / portLen : 0.0;
+    // Where the port rings like an organ pipe.
+    const auto portLen = portgeo::portLength(portgeo::mainPort(m));
+    m.portF1H = portgeo::pipeResonance(portLen, 1);
+    m.portF2H = portgeo::pipeResonance(portLen, 2);
 }
 
 void EnclosureWidget::recalculateAll()

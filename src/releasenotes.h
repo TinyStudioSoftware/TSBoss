@@ -33,6 +33,8 @@ inline const QVector<Release> &all()
             "Corrected: the suggested tuning of ported boxes. It gave a boomy box for "
             "drivers with a Qts above 0.4 and too little bass below that. Saved boxes "
             "keep their old tuning until you use the suggestion again.",
+            "Corrected: the port's pipe resonance was the second one, an octave above "
+            "where the port starts to ring. The first and second are both shown now.",
         }},
         {"1.5.1", "17 December 2026", {
             "Dual voice coils: type the resistance of one coil and choose the wiring. "

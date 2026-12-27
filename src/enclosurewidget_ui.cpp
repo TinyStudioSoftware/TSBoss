@@ -846,7 +846,8 @@ void EnclosureWidget::buildPortColumn(int i)
     c.outAir     = ui::text("–", "value");
     c.outDispl   = ui::text("–", "value");
     c.outSurface = ui::text("–", "value");
-    c.outPipe    = ui::text("–", "value");
+    c.outPipe1   = ui::text("–", "value");
+    c.outPipe2   = ui::text("–", "value");
     if (i == 0) {
         c.shape->setObjectName("encPortShape");
         c.diam->setObjectName("encPortDiameter");
@@ -912,9 +913,11 @@ QWidget *EnclosureWidget::buildPortTab()
     o->row("Taken from box", {a.outDispl, b.outDispl},
            "Space the tube takes up inside the box. Add it to the box volume.");
     o->row("Inner surface", {a.outSurface, b.outSurface}, "Of one port");
-    o->row("Pipe resonance", {a.outPipe, b.outPipe},
-           "The port rings like an organ pipe from about here up.\n"
+    o->row("1st pipe resonance", {a.outPipe1, b.outPipe1},
+           "The port rings like an organ pipe from here up.\n"
            "Keep it well above the range you use.");
+    o->row("2nd pipe resonance", {a.outPipe2, b.outPipe2},
+           "The next one, at twice the first.");
 
     return rowOf({ui::group("Port", {g}), ui::group("To build", {o})});
 }
@@ -1231,7 +1234,7 @@ void EnclosureWidget::showFieldsFor(const BoxModel &m)
         m_portGrid->setFieldsVisible({c.diam, c.wall, c.insert, c.slider}, on && !rect);
         m_portGrid->setFieldsVisible({c.rect, c.walls}, on && rect);
         m_portOut->setFieldsVisible({c.outHead}, bp6);
-        m_portOut->setFieldsVisible({c.outLength, c.outArea, c.outAir, c.outSurface, c.outPipe}, on);
+        m_portOut->setFieldsVisible({c.outLength, c.outArea, c.outAir, c.outSurface, c.outPipe1, c.outPipe2}, on);
         m_portOut->setFieldsVisible({c.outDispl}, on && !rect);
     }
     m_paramTabs->setTabEnabled(2, ported);
@@ -1315,7 +1318,8 @@ void EnclosureWidget::updatePortReadouts()
         c.outDispl  ->setText(!fits ? none : QString("%1 L")
                               .arg(p.count * pp::PI * outer * outer * in * 1e3, 0, 'f', 2));
         c.outSurface->setText(!fits ? none : QString("%1 cm²").arg(rim * L * 1e4 + extra, 0, 'f', 0));
-        c.outPipe   ->setText(!known ? none : QString("%1 Hz").arg(g_C / len.effective_m, 0, 'f', 0));
+        c.outPipe1  ->setText(!known ? none : QString("%1 Hz").arg(portgeo::pipeResonance(len, 1), 0, 'f', 0));
+        c.outPipe2  ->setText(!known ? none : QString("%1 Hz").arg(portgeo::pipeResonance(len, 2), 0, 'f', 0));
     }
 }
 

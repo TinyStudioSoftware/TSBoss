@@ -60,6 +60,12 @@ int main()
 
         check(std::fabs(la.effective_m - (la.physical_m + la.endCorrection_m)) < 1e-12,
               "effective length = physical + end correction");
+        // Open at both ends: the first pipe resonance is half a wavelength long.
+        check(std::abs(portgeo::pipeResonance(la, 1) * 2.0 * la.effective_m / pp::g_C - 1.0) < 1e-12
+              && std::abs(portgeo::pipeResonance(la, 2) / portgeo::pipeResonance(la, 1) - 2.0) < 1e-12
+              && portgeo::pipeResonance({}, 1) == 0.0,
+              "pipe resonances: c/2L, then twice that; none without a port");
+
         check(!portgeo::mainPort(driver()).valid && !portgeo::frontPort(vented()).valid,
               "no port spec for enclosure types without that port");
 
